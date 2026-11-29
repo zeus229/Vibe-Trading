@@ -130,14 +130,16 @@ def _parse_pages(pages_str: str, total: int) -> list[int]:
     return sorted(set(out))
 
 
-def _read_pdf(path: Path, pages: str, min_text_per_page: int = _MIN_TEXT_PER_PAGE) -> str:
+def _read_pdf(
+    path: Path, pages: str, min_text_per_page: int = _MIN_TEXT_PER_PAGE, *, data: bytes | None = None
+) -> str:
     """Extract PDF text; OCR pages with too little text."""
     try:
         import pypdfium2 as pdfium  # type: ignore
     except ImportError:
         return _err("pypdfium2 not installed; cannot read PDF")
 
-    doc = pdfium.PdfDocument(str(path))
+    doc = pdfium.PdfDocument(str(path) if data is None else data)
     try:
         total_pages = len(doc)
         targets = _parse_pages(pages, total_pages) if pages.strip() else list(range(total_pages))
@@ -163,7 +165,7 @@ def _read_pdf(path: Path, pages: str, min_text_per_page: int = _MIN_TEXT_PER_PAG
                     message=f"page {i + 1}/{total_pages}",
                 )
                 continue
-            if not _ocr_available():
+            if data is not None or not _ocr_available():
                 if text:
                     # Enrich an accepted mixed document with available text;
                     # the qualifying-page gate below preserves OCR refusal.
@@ -203,13 +205,13 @@ def _read_pdf(path: Path, pages: str, min_text_per_page: int = _MIN_TEXT_PER_PAG
             )
         full = "\n\n".join(chunks)
         if not full and skipped_pages > 0:
-            engine = _get_ocr()
+            engine = _get_ocr() if data is None else None
             hint = get_ocr_install_hint(engine)
             return _err(
                 f"All {total_pages} page(s) are scanned/image pages with no "
                 f"extractable text, and no OCR engine is available. {hint}"
             )
-        engine = _get_ocr()
+        engine = _get_ocr() if data is None else None
         if native_text_without_ocr and not qualified_native_pages and not ocr_pages:
             hint = get_ocr_install_hint(engine)
             return _err(
@@ -422,6 +424,16 @@ _HANDLERS: dict[str, Callable[[Path], str]] = {
     ".xls": _read_excel,
     ".pptx": _read_pptx,
 }
+
+
+def read_verified_pdf_bytes(data: bytes, filename: str) -> str:
+    """Read trusted attachment bytes with the native extractor and without OCR providers."""
+    if len(data) > 8 * 1024 * 1024 or not data.startswith(b"%PDF-"):
+        return _err("Invalid or oversized verified PDF")
+    try:
+        return _read_pdf(Path(filename), "1-20", data=data)
+    except Exception:
+        return _err("Verified PDF could not be read")
 
 
 def read_document(file_path: str, pages: str = "", min_text_per_page: int = _MIN_TEXT_PER_PAGE) -> str:

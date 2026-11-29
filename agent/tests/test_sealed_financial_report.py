@@ -1,0 +1,223 @@
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from src.agent.tools import ToolRegistry
+from src.portfolio import sealed_report
+
+ID = "report.v2:weekly:2026-11-27:official"
+HASH = "a" * 64
+
+
+def _result(kind="weekly"):
+    return {
+        "result_id": ID,
+        "content_hash": HASH,
+        "payload": {"kind": kind, "period": ["2026-11-20", "2026-11-27"], "documents": []},
+    }
+
+
+def test_exact_result_loaded_by_existing_readonly_connector(monkeypatch):
+    requested = []
+    connector = SimpleNamespace(profile=SimpleNamespace(config={}))
+    monkeypatch.setattr(sealed_report, "plugin_by_profile_id", lambda _: connector)
+    env = {
+        "ASISTENTE_CASA_SEALED_REPORTS_ENABLED": "true",
+        "ASISTENTE_CASA_BASE_URL": "http://example.invalid",
+        "ASISTENTE_CASA_API_KEY": "fixture",
+    }
+    monkeypatch.setattr(sealed_report, "get_env_value", lambda key: env.get(key, ""))
+
+    def read(**kwargs):
+        requested.append(kwargs)
+        return _result()
+
+    monkeypatch.setattr(sealed_report, "load_adapter", lambda _: SimpleNamespace(get_financial_result=read))
+    with pytest.raises(ValueError):
+        sealed_report.load_report("latest", HASH)
+    assert requested == []
+    assert sealed_report.load_report(ID, HASH) == _result()
+    assert requested[0]["result_id"] == ID
+    with pytest.raises(ValueError, match="does not match"):
+        sealed_report.load_report(ID, "b" * 64)
+    env["ASISTENTE_CASA_SEALED_REPORTS_ENABLED"] = ""
+    with pytest.raises(ValueError, match="disabled"):
+        sealed_report.load_report(ID, HASH)
+
+
+@pytest.mark.parametrize("kind", ["intraday", "eod", "weekly"])
+def test_scoped_registry_does_not_offer_live_or_trading_tools(kind):
+    class LiveTool(sealed_report.SealedFinancialFacts):
+        name = "trading_account"
+
+    registry = ToolRegistry()
+    registry.register(LiveTool(_result(kind)))
+    scoped, instruction = sealed_report.prepare_registry(registry, _result(kind))
+    assert "trading_account" not in scoped
+    assert ("sealed_weekly_risk" in scoped) == (kind == "weekly")
+    assert "sealed_ppi_document" not in scoped
+    assert "cifras" in instruction
+    evidence = json.loads(scoped.execute("sealed_financial_facts", {}))["data"]
+    assert evidence["result_id"] == ID and evidence["content_hash"] == HASH
+    assert evidence["payload"]["kind"] == kind
+
+
+def test_weekly_risk_uses_sealed_weights_and_persisted_history(monkeypatch):
+    from src.tools import portfolio_risk_tool
+
+    result = _result()
+    result["payload"]["positions"] = [
+        {"instrument_id": "a", "ticker": "A", "weight_pct": 30},
+        {"instrument_id": "b", "ticker": "B", "weight_pct": 55},
+        {"instrument_id": "c", "ticker": "C", "weight_pct": 15},
+    ]
+    result["payload"]["close_details"] = [
+        {"instrument_id": "a", "currency": "ARS"},
+        {"instrument_id": "b", "currency": "ARS"},
+        {"instrument_id": "c", "currency": "USD"},
+    ]
+    seen = []
+
+    def native(self, **kwargs):
+        seen.append(kwargs)
+        return '{"status":"ok","data":{"volatility":0.1}}'
+
+    monkeypatch.setattr(portfolio_risk_tool.PortfolioRiskXrayTool, "execute", native)
+    scoped, _ = sealed_report.prepare_registry(ToolRegistry(), result)
+    output = scoped.execute("sealed_weekly_risk", {})
+    assert scoped.execute("sealed_weekly_risk", {}) == output
+    assert seen == [
+        dict(
+            symbols=["A", "B"],
+            weights={"A": 0.3, "B": 0.55},
+            end_date="2026-11-27",
+            source="asistente-casa",
+            expected_instruments={"A": "a", "B": "b"},
+            interval="1D",
+        )
+    ]
+    assert json.loads(output)["seal"]["covered_portfolio_weight_pct"] == 85
+
+
+def test_ppi_document_lookup_is_bound_to_result(monkeypatch):
+    from src.tools import doc_reader_tool
+
+    pytest.importorskip("pypdfium2")
+    from weasyprint import HTML
+
+    result = _result()
+    result["payload"]["documents"] = [{"document_id": HASH}]
+    document = HTML(
+        string="<p>Newsletter PPI de prueba para verificar extracción local de texto y procedencia.</p>"
+    ).write_pdf()
+    reads = []
+
+    def read(operation, result_id, **args):
+        reads.append((operation, result_id, args))
+        return document
+
+    monkeypatch.setattr(sealed_report, "_read_sealed", read)
+
+    def deny_ocr():
+        pytest.fail("an authenticated PDF attachment must not call an OCR provider")
+
+    monkeypatch.setattr(doc_reader_tool, "_get_ocr", deny_ocr)
+    scoped, _ = sealed_report.prepare_registry(ToolRegistry(), result)
+    assert json.loads(scoped.execute("sealed_ppi_document", {"document_id": "other"}))["status"] == "error"
+    assert not reads
+    good = scoped.execute("sealed_ppi_document", {"document_id": HASH})
+    assert "Newsletter PPI" in json.loads(good)["text"]
+    assert scoped.execute("sealed_ppi_document", {"document_id": HASH}) == good
+    assert reads == [("get_financial_document", ID, {"document_id": HASH})]
+
+
+def test_tool_projection_keeps_amounts_out_of_model_context():
+    result = _result()
+    result["payload"].update(
+        valuation={"end_ars": 123456789},
+        equity_eod=[{"date": "2026-11-27", "value_ars": 123456789}],
+        flows={"inflows_ars": 123456789},
+        close_context=[{"message": "Saldo personal 123456789"}],
+        positions=[{"ticker": "A", "value_ars": 123456789, "pnl_ars": 123456789, "weight_pct": 37}],
+        close_details=[{"price": 123456789, "pnl_pct": 2, "period_return_pct": 3}],
+    )
+    scoped, _ = sealed_report.prepare_registry(ToolRegistry(), result)
+    response = scoped.execute("sealed_financial_facts", {})
+    assert "123456789" not in response
+    evidence = json.loads(response)["data"]["payload"]
+    assert evidence["positions"] == [{"ticker": "A", "weight_pct": 37}]
+    assert evidence["period_returns"] == [{"pnl_pct": 2, "period_return_pct": 3}]
+
+
+@pytest.mark.parametrize("owner,title", [(None, "research"), (object(), "scheduled-research:test")])
+def test_sealed_attempt_rejects_unowned_or_scheduled_sessions_before_fetch(owner, title, monkeypatch):
+    import asyncio
+
+    from src.session.service import SessionService
+
+    def unexpected(*args):
+        pytest.fail("a disallowed session must not load financial evidence")
+
+    monkeypatch.setattr(sealed_report, "load_report", unexpected)
+    service = SimpleNamespace(store=SimpleNamespace(get_session=lambda _: SimpleNamespace(owner=owner, title=title)))
+    outcome = asyncio.run(
+        SessionService._run_with_agent(
+            service,
+            SimpleNamespace(session_id="test"),
+            session_config={"asistente_casa_result_id": ID, "asistente_casa_content_hash": HASH},
+        )
+    )
+    assert outcome["reason"] == "sealed_financial_report_requires_authenticated_session"
+
+
+def test_session_with_only_hash_fails_closed(monkeypatch):
+    import asyncio
+
+    from src.session.service import SessionService
+
+    monkeypatch.setattr(sealed_report, "get_env_value", lambda _: "true")
+    service = SimpleNamespace(
+        store=SimpleNamespace(get_session=lambda _: SimpleNamespace(owner=object(), title="financial report"))
+    )
+    outcome = asyncio.run(
+        SessionService._run_with_agent(
+            service,
+            SimpleNamespace(session_id="test"),
+            session_config={"asistente_casa_content_hash": HASH},
+        )
+    )
+    assert outcome["reason"] == "sealed_financial_report_unavailable"
+
+
+@pytest.mark.parametrize("identity,currency", [("wrong", "ARS"), ("a", "USD")])
+def test_sealed_risk_rejects_other_identity_or_currency(identity, currency, monkeypatch):
+    import io
+
+    from src.tools import portfolio_risk_tool as risk
+
+    payload = {
+        "ok": True,
+        "numeric_format": "json_number",
+        "policy": "persisted_only",
+        "interval": "1D",
+        "complete": True,
+        "series": {
+            "A": {
+                "instrument_id": identity,
+                "observations": [{"date": "2026-11-27", "currency": currency, "close": 10}],
+            }
+        },
+    }
+    monkeypatch.setattr(
+        risk, "get_env_value", lambda key: "http://example.invalid" if key.endswith("BASE_URL") else "test"
+    )
+    monkeypatch.setattr(
+        risk,
+        "build_opener",
+        lambda *_: SimpleNamespace(open=lambda *_a, **_k: io.BytesIO(json.dumps(payload).encode())),
+    )
+    with pytest.raises(ValueError, match="history incomplete"):
+        risk._fetch_asistente_casa_history(
+            codes=["A"], start_date="2026-11-20", end_date="2026-11-27", interval="1D", expected_instruments={"A": "a"}
+        )

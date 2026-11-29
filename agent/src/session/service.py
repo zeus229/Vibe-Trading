@@ -611,9 +611,25 @@ class SessionService:
         from src.memory.persistent import PersistentMemory
         from src.config.loader import load_runtime_agent_config, sanitize_session_overrides
 
+        sealed = None
+        if session_config and {"asistente_casa_result_id", "asistente_casa_content_hash"} & session_config.keys():
+            from src.portfolio.sealed_report import load_report
+            from src.tools.ppi_conversation_scope import allow_ppi_conversation_tools
+
+            if not allow_ppi_conversation_tools(self.store.get_session(attempt.session_id)):
+                return {"status": "error", "reason": "sealed_financial_report_requires_authenticated_session"}
+            try:
+                sealed = await asyncio.get_running_loop().run_in_executor(
+                    _AGENT_EXECUTOR, load_report, session_config.get("asistente_casa_result_id"),
+                    session_config.get("asistente_casa_content_hash"),
+                )
+            except Exception:
+                return {"status": "error", "reason": "sealed_financial_report_unavailable"}
+            include_shell_tools = False
+
         llm = ChatLLM()
         try:
-            pm = PersistentMemory()
+            pm = PersistentMemory() if sealed is None else None
 
             session_id = attempt.session_id
             attempt_id = attempt.attempt_id
@@ -630,7 +646,7 @@ class SessionService:
                 scope_asistente_casa_agent_config,
             )
             session_record = self.store.get_session(session_id)
-            ppi_conversation = allow_ppi_conversation_tools(session_record)
+            ppi_conversation = sealed is None and allow_ppi_conversation_tools(session_record)
             agent_config = scope_asistente_casa_agent_config(
                 agent_config, conversational=ppi_conversation
             )
@@ -678,7 +694,7 @@ class SessionService:
                 lambda: build_registry(
                     persistent_memory=pm,
                     include_shell_tools=include_shell_tools,
-                    agent_config=agent_config,
+                    agent_config=agent_config if sealed is None else None,
                     session_id=session_id,
                     event_callback=event_callback,
                     warn_callback=_mcp_collision_warn,
@@ -690,6 +706,11 @@ class SessionService:
 
             if not ppi_conversation:
                 registry._tools.pop("calculate_ppi_indicators", None)
+            briefing = ""
+            if sealed is not None:
+                from src.portfolio.sealed_report import prepare_registry
+
+                registry, briefing = prepare_registry(registry, sealed)
             from src.config.accessor import get_env_config
 
             agent = AgentLoop(
@@ -700,11 +721,12 @@ class SessionService:
                 persistent_memory=pm,
                 cancel_event=turn_cancel,
                 background_manager=background,
+                **({"system_instructions": briefing} if briefing else {}),
             )
             self._active_loops[session_id] = agent
 
             # Build the message history context.
-            history = self._convert_messages_to_history(messages) if messages else None
+            history = self._convert_messages_to_history(messages) if messages and sealed is None else None
 
             try:
                 result = await loop.run_in_executor(

@@ -185,6 +185,7 @@ class AgentLoop(ToolCallLifecycle):
         persistent_memory: Optional[Any] = None,
         cancel_event: Optional[threading.Event] = None,
         background_manager: Optional[Any] = None,
+        system_instructions: str = "",
     ) -> None:
         """Initialize AgentLoop.
 
@@ -254,6 +255,7 @@ class AgentLoop(ToolCallLifecycle):
         )
         self._previous_summary: str = ""
         self._persistent_memory = persistent_memory
+        self._system_instructions = system_instructions
         self._run_iteration: int = 0
         self._has_run = False
         self._identity: IdentityLedger | None = None
@@ -465,6 +467,8 @@ class AgentLoop(ToolCallLifecycle):
         goal_store = None
         goal_turn_accounted = False
         messages = context.build_messages(llm_user_message, history)
+        if self._system_instructions:
+            messages[0]["content"] += "\n\n" + self._system_instructions
         react_trace: List[Dict[str, Any]] = []
 
         trace_dir = SESSIONS_DIR / session_id if session_id else run_dir
