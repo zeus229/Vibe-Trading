@@ -494,6 +494,8 @@ class SessionService:
             if attempt.run_dir:
                 reply_metadata["run_id"] = Path(attempt.run_dir).name
             reply_metadata["status"] = attempt.status.value
+            if result.get("sealed_financial_report") is not None:
+                reply_metadata["sealed_financial_report"] = result["sealed_financial_report"]
             if attempt.metrics:
                 reply_metadata["metrics"] = attempt.metrics
             reply_metadata["elapsed_ms"] = max(0, round((time.perf_counter() - started_at) * 1000))
@@ -752,6 +754,10 @@ class SessionService:
                     )
 
             result["tool_trail"] = tool_trail
+            if sealed is not None:
+                from src.portfolio.sealed_report import successful_report_seal
+
+                result["sealed_financial_report"] = successful_report_seal(sealed, result.get("status"), tool_trail)
 
             # Load metrics from the run output when available.
             if result.get("run_dir"):

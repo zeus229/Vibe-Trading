@@ -46,6 +46,7 @@ def _analyst_evidence(result):
     projection["attribution"] = _select(facts.get("attribution", {}), "residual_pp", "positions")
     projection["ledger"] = _select(facts.get("ledger", {}), "activity", "event_count", "import_state")
     projection["references"] = facts.get("references", [])
+    projection["benchmark_returns"] = facts.get("benchmark_returns", [])
     projection["documents"] = [_select(row, "document_id", "title", "published_at") for row in facts["documents"]]
     projection["events"] = (facts.get("shared_context") or {}).get("events", [])
     return _select(result, "result_id", "content_hash", "input_manifest_hash", "quality", "contract_version") | {
@@ -172,6 +173,15 @@ def load_report(result_id: str, content_hash: str) -> dict:
     if result["content_hash"] != content_hash or result["payload"]["kind"] not in _FOCUS:
         raise ValueError("sealed financial report does not match the run")
     return result
+
+
+def successful_report_seal(result: dict, status: str, tool_trail: list[dict]) -> dict | None:
+    """Attest authenticated evidence consumption, independently of model text."""
+    if status == "success" and any(
+        item.get("tool") == "sealed_financial_facts" and item.get("status") == "ok" for item in tool_trail
+    ):
+        return {key: result[key] for key in ("result_id", "content_hash", "input_manifest_hash")}
+    return None
 
 
 def prepare_registry(registry: ToolRegistry, result: dict) -> tuple[ToolRegistry, str]:

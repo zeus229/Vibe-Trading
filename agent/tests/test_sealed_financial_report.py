@@ -221,3 +221,17 @@ def test_sealed_risk_rejects_other_identity_or_currency(identity, currency, monk
         risk._fetch_asistente_casa_history(
             codes=["A"], start_date="2026-11-20", end_date="2026-11-27", interval="1D", expected_instruments={"A": "a"}
         )
+
+
+def test_reply_seal_requires_successful_grounding_from_runtime_tool():
+    result = {**_result(), "input_manifest_hash": "b" * 64}
+    attested = [{"tool": "sealed_financial_facts", "status": "ok"}]
+    seal = sealed_report.successful_report_seal
+    assert seal(result, "success", []) is None
+    assert seal(result, "error", attested) is None
+    assert seal(result, "success", [{"tool": "sealed_financial_facts", "status": "error"}]) is None
+    assert seal(result, "success", attested) == {
+        "result_id": ID,
+        "content_hash": HASH,
+        "input_manifest_hash": "b" * 64,
+    }
