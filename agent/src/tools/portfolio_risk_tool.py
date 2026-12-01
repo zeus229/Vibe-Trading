@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Mapping
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 import pandas as pd
 
@@ -38,8 +38,14 @@ _ASISTENTE_CASA_HISTORY_SOURCE = "asistente-casa"
 _ASISTENTE_CASA_TIMEOUT_SECONDS = 15.0
 
 
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def _fetch_asistente_casa_history(
-    *, codes: list[str], start_date: str, end_date: str, interval: str
+    *, codes: list[str], start_date: str, end_date: str, interval: str,
+    expected_instruments: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Read canonical persisted-only bars from Asistente Casa.
 
@@ -59,8 +65,9 @@ def _fetch_asistente_casa_history(
         headers={"Accept": "application/json", "X-Vibe-API-Key": api_key},
         method="GET",
     )
+    opener = urlopen if expected_instruments is None else build_opener(_NoRedirect()).open
     try:
-        with urlopen(request, timeout=_ASISTENTE_CASA_TIMEOUT_SECONDS) as response:
+        with opener(request, timeout=_ASISTENTE_CASA_TIMEOUT_SECONDS) as response:
             payload = json.loads(response.read().decode("utf-8"))
     except HTTPError as exc:
         raise ValueError(f"Asistente Casa market-history returned HTTP {exc.code}") from exc
@@ -87,6 +94,13 @@ def _fetch_asistente_casa_history(
         item = series.get(code)
         observations = item.get("observations") if isinstance(item, Mapping) else None
         if not isinstance(observations, list) or not observations:
+            problems.add(code)
+            continue
+        if expected_instruments is not None and (
+            str(item.get("instrument_id")) != expected_instruments.get(code)
+            or any(row.get("currency") != "ARS" or not start_date <= str(row.get("date", "")) <= end_date
+                   for row in observations)
+        ):
             problems.add(code)
             continue
         result[code] = observations
@@ -186,6 +200,7 @@ class PortfolioRiskXrayTool(BaseTool):
                 start_date=start_date,
                 end_date=end_date,
                 interval=interval,
+                **({"expected_instruments": kwargs["expected_instruments"]} if "expected_instruments" in kwargs else {}),
             )
         else:
             raw = self._fetch(
