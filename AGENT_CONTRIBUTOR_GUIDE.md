@@ -46,6 +46,19 @@ local `AGENTS.md` routing note must remain untracked under this repository's
 private-document policy. `PPI_TRADING_DISABLED=True` must remain set; never
 enable real trading. Preserve the read-only boundary.
 
+
+## Local validation and integration
+
+GitHub Actions is intentionally disabled. While it remains disabled, integration
+requires the applicable local checks. Codex runs and records tests, reviews,
+builds and integration validations. GitHub hosts the repository, pull requests,
+documentation and change history.
+
+Run checks on the final tree intended for integration and deployment. Verify the
+tree against the revision integrated into `main` and repeat affected checks if it
+changes. In production, use the applicable smoke tests, System Health and natural
+scheduled executions. Follow the operational runbook for the affected component.
+
 ## Safe Local Checks
 
 These commands are normally safe for local validation:
