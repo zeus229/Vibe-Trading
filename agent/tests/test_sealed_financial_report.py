@@ -235,3 +235,60 @@ def test_reply_seal_requires_successful_grounding_from_runtime_tool():
         "content_hash": HASH,
         "input_manifest_hash": "b" * 64,
     }
+
+
+@pytest.mark.parametrize("tool, arguments", [
+    ("sealed_financial_facts", {}),
+    ("sealed_ppi_document", {"document_id": HASH}),
+    ("sealed_weekly_risk", {}),
+    (None, {}),
+])
+def test_sealed_tools_through_agent_loop(tmp_path, monkeypatch, tool, arguments):
+    from src.agent.loop import AgentLoop
+    from src.memory.persistent import PersistentMemory
+    from src.providers.chat import LLMResponse, ToolCallRequest
+    from src.session.service import SessionService
+    from src.tools import doc_reader_tool
+
+    result = _result("weekly" if tool == "sealed_weekly_risk" else "intraday")
+    result["input_manifest_hash"] = "b" * 64
+    if tool == "sealed_ppi_document":
+        result["payload"]["documents"] = [{"document_id": HASH}]
+    monkeypatch.setattr(sealed_report, "_read_sealed", lambda *a, **k: b"fixture")
+    monkeypatch.setattr(doc_reader_tool, "read_verified_pdf_bytes",
+                        lambda *a: '{"status":"ok","text":"verified fixture"}')
+    monkeypatch.setattr(sealed_report.SealedWeeklyRisk, "_risk",
+                        '{"status":"ok","data":{"coverage":100}}')
+    registry, _ = sealed_report.prepare_registry(ToolRegistry(), result)
+    offered = []
+
+    class ScriptedProvider:
+        def stream_chat(self, messages, tools=None, **kwargs):
+            offered.append(tools)
+            if tool is not None and len(offered) == 1:
+                return LLMResponse(content="", tool_calls=[
+                    ToolCallRequest(id="fixture-call", name=tool, arguments=arguments),
+                ])
+            return LLMResponse(content="Observación de prueba sin montos ni órdenes.")
+
+    trail = []
+
+    def on_event(kind, data):
+        if kind in {"tool_call", "tool_result"}:
+            SessionService._record_tool_trail_event(trail, kind, data)
+
+    agent = AgentLoop(registry=registry, llm=ScriptedProvider(), max_iterations=3,
+                      event_callback=on_event,
+                      persistent_memory=PersistentMemory(memory_dir=tmp_path / "memory"))
+    (tmp_path / "run").mkdir()
+    agent.memory.run_dir = str(tmp_path / "run")
+    reply = agent.run("Describe la evidencia de la sesión sellada.")
+    assert reply["status"] == "success"
+    assert "trading_account" not in registry
+    if tool is not None:
+        assert [(item["tool"], item["status"]) for item in trail] == [(tool, "ok")]
+        assert trail[0]["arguments"]["run_dir"] == str(tmp_path / "run")
+        assert "run_dir" not in registry.get(tool).parameters["properties"]
+    seal = sealed_report.successful_report_seal(result, reply["status"], trail)
+    assert seal == ({key: result[key] for key in ("result_id", "content_hash", "input_manifest_hash")}
+                    if tool == "sealed_financial_facts" else None)

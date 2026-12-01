@@ -70,7 +70,8 @@ class SealedFinancialFacts(BaseTool):
         # Never offer as a globally discoverable tool.
         return False
 
-    def execute(self) -> str:
+    def execute(self, *, run_dir: str | None = None) -> str:
+        # The dispatcher supplies run_dir independently of the tool schema.
         return json.dumps({"status": "ok", "data": _analyst_evidence(self.result)}, ensure_ascii=False, allow_nan=False)
 
 
@@ -98,7 +99,7 @@ class SealedPPIDocument(SealedFinancialFacts):
         "additionalProperties": False,
     }
 
-    def execute(self, document_id: str) -> str:
+    def execute(self, document_id: str, *, run_dir: str | None = None) -> str:
         from src.tools.doc_reader_tool import read_verified_pdf_bytes
 
         if document_id not in {row["document_id"] for row in self.result["payload"]["documents"]}:
@@ -120,7 +121,7 @@ class SealedWeeklyRisk(SealedFinancialFacts):
         "Reports covered weight and excluded positions. Use only for a material risk question."
     )
 
-    def execute(self) -> str:
+    def execute(self, *, run_dir: str | None = None) -> str:
         return self._risk
 
     @cached_property
