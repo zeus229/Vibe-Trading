@@ -1,8 +1,52 @@
 # Fork divergences from HKUDS/Vibe-Trading
 
-Last committed upstream sync: 2026-10-29 (upstream `de359932`, merged onto fork `d5add45e`).
+Last deployed upstream sync: 2026-12-03, upstream v0.1.20 `7ee39fc034287a390dc6e5da4b6095f779660f2b`, fork PR #103, deployed main `a41d8b75b53b8b339aa24fa94919484039900e96`. Older entries below are historical, not current deployment or pending-work instructions.
 
-Uncommitted sync candidate: 2026-11-03, upstream `2ac20879389f0e0104b59ad2f2076db75cd41fb2` onto fork `b79ab7a0a3297e3d2114760f963fa9b460b6b34f`. No commit, publication or deployment yet.
+## Post-v0.1.20 cleanup audit (2026-12-03)
+
+GitHub compare of upstream tag against deployed fork main: 926 commits ahead, zero behind, 125 differing paths (including tests and documentation). This is an inventory, not proof of semantic equivalence. The production runtime is unchanged by this documentation/branch audit.
+
+- PR #92 closed without merge: upstream #2164 already implements financial-facts/v1 and save_financial_research_artifact. Historical pilot, schema proposal and trust boundary remain in closed PR #92 at head `dd5fe2db975f36ea7ab9e7649a4598d1872e89cd`; do not resurrect the parallel implementation. Verified status remains an author assertion.
+- PR #99 retained: current web reader has no find/start_char parameters. Test upstream SEC excerpts against the original YPF filing problem before deciding whether to close or adapt; do not merge the old branch directly.
+- Upstream contributions #2071 (BYMA), #2080 (OAuth discovery), #2074 (run discovery) and #2164 are absorbed. Runtime numeric grounding retired in upstream; do not restore the old gate. Offline diagnostic work may still have archival value.
+- Preserve portfolio currency/cash normalization, canonical AC risk/optimizer, ISIN locks, authenticated PPI/MCP, observed tool evidence, sealed report guards, proxy/Nexo. Evaluate preference-only prompt text for runtime AGENTS.md separately; never move permission or financial validation into prompt-only controls. No executable removal approved by this audit.
+
+### Branch inventory at deployed main
+
+Seven ancestor branches (zero commits exclusive), eligible for deletion after checking VM worktrees and external PR references:
+
+- chore/sidebar-nexo-url-20261030
+- codex/financial-report-cut
+- contrib/grounding-generic-gaps-pr2
+- feat/byma-equity-upstream
+- feat/codex-oauth-discovery-upstream
+- feat/run-discovery-tool
+- integ/upstream-3cbb167e-byma
+
+Sixteen divergent branches (ahead count relative to deployed fork main); do not infer equivalent patches from ancestry alone:
+
+| Branch | Ahead | Disposition |
+|---|---:|---|
+| codex/document-local-validation | 3 | compare contributor guide; archive only after review |
+| contrib/structured-financial-facts-black | 3 | upstream #2164 merged; archive after checking residual patches |
+| contrib/structured-financial-facts-dco | 1 | superseded contribution; archive after checking residual patches |
+| contrib/structured-financial-research-upstream | 1 | superseded proposal; archive after checking residual patches |
+| feat/structured-financial-research-artifacts | 25 | PR #92 closed as superseded; archive head and preserve pilot docs |
+| contrib/web-reader-gateway-deadline-upstream | 1 | compare against deployed deadline changes; preserve contribution until equivalence confirmed |
+| docs/vibe-v0118-update-preflight-20261022 | 1 | historical document; archive |
+| exp/ac-native-equities-risk-xray-20260919 | 13 | preserve until pilot-specific changes compared with canonical AC risk |
+| feat/byma-equity-cedear-backtest | 50 | preserve unique BYMA/CEDEAR development; upstream basic engine is not full parity |
+| feat/hermes-package-comparison-session | 3 | preserve session/tool authorization experiment pending comparison |
+| feat/web-reader-targeted-sections | 4 | protect open PR #99 |
+| fix/canonical-equity-risk-grounded-output | 3 | old grounding experiment; archive, do not restore runtime gate |
+| fix/grounding-iso-currency-path-20261103 | 2 | old grounding experiment; archive after diagnostic value review |
+| fix/grounding-ratio-display-failclosed-20261014 | 2 | old grounding experiment; archive after diagnostic value review |
+| fix/upstream-derived-multi-refs | 3 | historical offline fixtures; archive rather than revive gate |
+| test/grounding-upstream-contract-probe | 3 | retain comparison script via archive before retiring branch |
+
+GitHub search returned no open upstream PR authored by zeus229; check exact head references before deleting contribution branches. The connector cannot delete Git refs or create archive tags. VM operator must verify worktrees, unique commits/patches and remote heads, preserve unique history using the existing archive-tag convention when appropriate, and report actual deletions. No branch deletion performed in this audit.
+
+Production acceptance and remaining OAuth renewal/integrated report validation are recorded in Asistente Casa docs/operations/VIBE_INTEGRATION.md. Do not rebuild or restart Vibe for this administrative cleanup.
 
 
 ## Joint ACCIONES + CEDEARS risk through the Asistente Casa adapter (2026-11-17)
