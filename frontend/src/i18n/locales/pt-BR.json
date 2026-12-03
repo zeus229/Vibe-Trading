@@ -15,7 +15,7 @@
     "shannon": "Diagnóstico de carteira (Shannon)"
   },
   "app": {
-    "version": "v0.1.19"
+    "version": "v0.1.20"
   },
   "charts": {
     "noPriceData": "Ainda não há dados de preço para este símbolo",
@@ -1144,7 +1144,9 @@
         "jp_equity": "Ações japonesas",
         "kr_equity": "Ações da Coreia",
         "ca_equity": "Ações do Canadá",
+        "taiwan_equity": "Ações de Taiwan",
         "vietnam_equity": "Ações do Vietnã",
+        "europe_equity": "Ações europeias",
         "ar_equity": "Ações da Argentina",
         "br_equity": "Ações do Brasil (B3)",
         "uk_equity": "Ações do Reino Unido",
@@ -1198,6 +1200,20 @@
     "reasoningStrength": "Esforço de raciocínio",
     "unknownProvider": "Provedor desconhecido",
     "unknownModel": "Modelo desconhecido",
+    "sessionModel": "Session model",
+    "inheritedModel": "Inherited",
+    "changeModel": "Change model",
+    "provider": "Provider",
+    "model": "Model",
+    "useInheritedModel": "Use inherited model",
+    "modelUpdated": "Session model updated",
+    "modelUpdateFailed": "Failed to update session model",
+    "compactContext": "Compact context",
+    "contextCompacted": "Context compacted",
+    "compactFailed": "Failed to compact context",
+    "forkFromHere": "Fork from here",
+    "sessionForked": "Session forked",
+    "forkFailed": "Failed to fork session",
     "connectionLostReconnect": "Conexão perdida, reconectando…",
     "connectionRestored": "Conexão restaurada",
     "agentWorking": "Começando a trabalhar…",
@@ -1217,6 +1233,8 @@
     "describeGoal": "Descreva o objetivo da pesquisa a ser anexado a esta sessão",
     "placeholder": "por exemplo Teste uma estratégia simples de média móvel em 000001.SZ ao longo de 2024",
     "send": "Enviar mensagem",
+    "answerPlaceholder": "Digite uma resposta",
+    "toolResultImageAlt": "Resultado da ferramenta",
     "messageInputLabel": "Mensagem para o agente",
     "inputHint": "Enter para enviar · Shift+Enter para uma nova linha",
     "editGoalObjectiveLabel": "Editar objetivo da meta de pesquisa",
@@ -1283,7 +1301,10 @@
       "failed": "Falha",
       "steps": "Etapas {{count}}",
       "continue": "Continuar",
-      "reattach": "Anexe novamente"
+      "reattach": "Anexe novamente",
+      "interrupted": "Interrompido — o servidor reiniciou antes de esta rodada terminar",
+      "interruptedStep": "Interrompido antes de terminar",
+      "partial": "Cortado quando a rodada parou"
     },
     "resumeConnector": "Retomar conector",
     "resumeConnectorTitle": "Limpe o kill switch e reative a atividade do conector",
@@ -1291,6 +1312,20 @@
     "failedToResumeConnector": "Falha ao retomar o conector.",
     "tokenUsage": {
       "live": "tokens"
+    },
+    "turnFailed": "A execução falhou",
+    "notice": {
+      "compaction": "A conversa anterior foi resumida"
+    },
+    "queue": {
+      "placeholder": "Adicione uma mensagem — ela entra após a etapa atual",
+      "label": "Mensagens na fila",
+      "queued": "Na fila",
+      "delivering": "Entrando na conversa…",
+      "discard": "Remover mensagem da fila",
+      "discardFailed": "Esta mensagem já está entrando na conversa",
+      "failed": "Não foi possível colocar a mensagem na fila",
+      "send": "Colocar na fila"
     }
   },
   "runDetail": {
@@ -1484,7 +1519,9 @@
         "ar_equity": "Ações da Argentina",
         "br_equity": "Ações do Brasil",
         "uk_equity": "Ações do Reino Unido",
+        "taiwan_equity": "Ações de Taiwan",
         "vietnam_equity": "Ações do Vietnã",
+        "europe_equity": "Ações europeias",
         "other": "Outro"
       }
     },
@@ -1764,7 +1801,10 @@
       "entry_cost_return": "Custo de entrada / nocional das ações",
       "higher": "Maior",
       "lower": "Menor",
-      "equal": "Igual"
+      "equal": "Igual",
+      "scenarioBasis": "Ambas as estratégias usam a solicitação concluída e a mesma grade de preço × volatilidade. O delta é estratégia menos base, apenas descritivo.",
+      "deltaGrid": "Diferença de P&L",
+      "gridCapped": "As grades de comparação usam no máximo {{count}} pontos de preço."
     }
   },
   "alphaZoo": {
@@ -1866,6 +1906,7 @@
     "universeOption": {
       "csi300": "CSI 300 (China A)",
       "sp500": "S&P 500 (EUA)",
+      "nifty100": "NIFTY 100 (Índia)",
       "btc-usdt": "BTC-USDT (criptomoeda)",
       "equity_cn": "Ações A da China",
       "equity_us": "Ações dos EUA",
@@ -1903,7 +1944,7 @@
     "selectAlphaForCompare": "Selecione {{id}} para comparar",
     "failedToLoadAlpha": "Falha ao carregar alfa",
     "failedToStartBench": "Não foi possível iniciar o benchmark",
-    "singleAssetHint": "{{message}} Experimente `sp500` ou `csi300` para obter um IC transversal significativo.",
+    "singleAssetHint": "{{message}} Experimente `sp500`, `csi300` ou `nifty100` para obter um IC transversal significativo.",
     "benchStreamError": "Erro no stream do benchmark",
     "job": "Tarefa {{id}}…",
     "compareStreamError": "Comparar erro de fluxo",
@@ -2132,6 +2173,7 @@
     "presets": {
       "investment_committee": "Revisão do Comitê de Investimentos",
       "quant_strategy_desk": "Mesa de Estratégia Quant",
+      "research": "Pesquisa",
       "value_investing_committee": "Comitê de Investimento em Valor"
     }
   },
@@ -2545,7 +2587,7 @@
     "ready_tushare_ready": "Tushare configurado. CSI 300 também precisa de permissões para preços diários, ajustes e composição histórica.",
     "ready_tushare_token_missing": "CSI 300 precisa de token Tushare e permissões de dados. Configure-os ou escolha S&P 500.",
     "ready_tushare_dependency_missing": "Instale Tushare ou escolha S&P 500.",
-    "ready_single_asset": "BTC-USDT é um único ativo; IC transversal exige um universo de ações. Escolha CSI 300 ou S&P 500.",
+    "ready_single_asset": "BTC-USDT é um único ativo; IC transversal exige um universo de ações. Escolha CSI 300, S&P 500 ou NIFTY 100.",
     "stage_loading_data": "Carregando universo e histórico de preços…",
     "stage_preparing_returns": "Preparando retornos futuros…",
     "stage_computing": "Calculando pontuações de fatores…",
@@ -2784,6 +2826,8 @@
     "failed": "Falhou",
     "report": "Relatório de pesquisa",
     "download": "Baixar JSON",
+    "downloadOosCsv": "CSV do patrimônio fora da amostra",
+    "downloadFoldsCsv": "CSV de auditoria de folds",
     "scenario": "Cenário",
     "return": "Retorno",
     "drawdown": "Rebaixamento",

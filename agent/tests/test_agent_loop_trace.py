@@ -1,6 +1,9 @@
-"""AgentLoop trace integration tests for PR #206 rebase."""
+"""AgentRuntime trace integration tests for PR #206 rebase."""
 
 from __future__ import annotations
+
+from src.product.tool_policy import ToolPolicy
+from src.config.accessor import get_env_config
 
 import json
 from pathlib import Path
@@ -9,12 +12,11 @@ from typing import Any, Callable
 
 import pytest
 
-import src.agent.loop as loop_mod
-import src.agent.trace as trace_mod
-from src.agent.context import ContextBuilder
-from src.agent.loop import AgentLoop
-from src.agent.trace import TraceWriter
+import src.agent.runtime as loop_mod
+from src.product.context import ContextBuilder
+from src.agent.runtime import AgentRuntime
 from src.agent.tools import BaseTool, ToolRegistry
+from tests.recording_helpers import recorder_at, records_at, run_recorded_tool
 
 
 class _Tool:
@@ -24,6 +26,9 @@ class _Tool:
 
 class _SecretRegistry:
     """Minimal registry returning a JSON result with sensitive fields."""
+
+    def __init__(self) -> None:
+        self.policy = ToolPolicy.from_config(get_env_config())
 
     _tools: dict[str, Any] = {}
 
@@ -41,10 +46,13 @@ class _SecretRegistry:
             }
         )
 
+    def check_policy(self, name, arguments):
+        return self.policy(name, arguments)
+
 
 def test_tool_call_trace_redacts_args_and_structured_results(tmp_path: Path) -> None:
     """Persistent trace entries should not store raw credentials/account fields."""
-    agent = AgentLoop(
+    agent = AgentRuntime(
         registry=_SecretRegistry(),  # type: ignore[arg-type]
         llm=SimpleNamespace(),
         max_iterations=1,
@@ -52,9 +60,8 @@ def test_tool_call_trace_redacts_args_and_structured_results(tmp_path: Path) -> 
     run_dir = tmp_path / "run"
     run_dir.mkdir()
     agent.memory.run_dir = str(run_dir)
-    trace = TraceWriter(run_dir)
+    trace = recorder_at(run_dir)
     messages: list[dict[str, Any]] = []
-    react_trace: list[dict[str, Any]] = []
     tc = SimpleNamespace(
         id="tc_secret",
         name="secret_tool",
@@ -65,10 +72,10 @@ def test_tool_call_trace_redacts_args_and_structured_results(tmp_path: Path) -> 
         },
     )
 
-    agent._execute_single(tc, ContextBuilder, messages, trace, react_trace, 1)
+    run_recorded_tool(agent, tc, ContextBuilder, messages, trace, 1)
     trace.close()
 
-    entries = TraceWriter.read(run_dir, resolve_offloads=True)
+    entries = records_at(run_dir)
     tool_call = next(entry for entry in entries if entry["type"] == "tool_call")
     assert tool_call["args"]["symbol"] == "AAPL"
     assert tool_call["args"]["api_key"] == "[redacted]"
@@ -119,9 +126,8 @@ def test_session_trace_uses_session_dir_and_round_trips_long_answer(
     tmp_path: Path,
 ) -> None:
     """Session runs aggregate trace.jsonl under sessions/<id> without truncation."""
-    monkeypatch.setattr(trace_mod, "TRACE_TEXT_OFFLOAD_THRESHOLD", 16)
     monkeypatch.setattr(loop_mod, "SESSIONS_DIR", tmp_path / "sessions")
-    agent = AgentLoop(
+    agent = AgentRuntime(
         registry=_SecretRegistry(),  # type: ignore[arg-type]
         llm=_LongAnswerLLM(),
         max_iterations=1,
@@ -134,21 +140,12 @@ def test_session_trace_uses_session_dir_and_round_trips_long_answer(
 
     assert result["status"] == "success"
     trace_dir = tmp_path / "sessions" / "sid123"
-    assert (trace_dir / "trace.jsonl").exists()
-    assert not (run_dir / "trace.jsonl").exists()
-
-    unresolved = TraceWriter.read(trace_dir)
-    answer = next(entry for entry in unresolved if entry["type"] == "answer")
-    assert "content" not in answer
-    assert answer["content_size"] == len(result["content"])
-
-    resolved = TraceWriter.read(
-        trace_dir,
-        resolve_offloads=True,
-        resolve_fields={"content", "prompt"},
-    )
-    answer = next(entry for entry in resolved if entry["type"] == "answer")
-    start = next(entry for entry in resolved if entry["type"] == "start")
+    assert (trace_dir / "thread.jsonl").exists()
+    assert not list(tmp_path.rglob("trace.jsonl"))
+    assert not list(tmp_path.rglob("trace-blobs"))
+    records = records_at(trace_dir)
+    answer = next(entry for entry in records if entry["type"] == "answer")
+    start = next(entry for entry in records if entry["type"] == "start")
     assert answer["content"] == result["content"]
     assert start["prompt"] == "hello from session"
 
@@ -171,33 +168,32 @@ class _CaptureTool(BaseTool):
 
 
 def test_goal_evidence_runtime_injects_observed_calls_without_trace_pollution(tmp_path: Path) -> None:
-    """AgentLoop injects host-only provenance candidates into add_goal_evidence."""
+    """AgentRuntime injects host-only provenance candidates into add_goal_evidence."""
     market = _CaptureTool("market_data")
     goal_start = _CaptureTool("start_research_goal")
     add = _CaptureTool("add_goal_evidence")
-    registry = ToolRegistry()
+    registry = ToolRegistry(policy=ToolPolicy.from_config(get_env_config()))
     registry.register(market)
     registry.register(goal_start)
     registry.register(add)
-    agent = AgentLoop(registry=registry, llm=SimpleNamespace(), max_iterations=3)
+    agent = AgentRuntime(registry=registry, llm=SimpleNamespace(), max_iterations=3)
 
     run_dir = tmp_path / "run-provenance"
     run_dir.mkdir()
     agent.memory.run_dir = str(run_dir)
-    trace = TraceWriter(run_dir)
+    trace = recorder_at(run_dir)
     messages: list[dict[str, Any]] = []
-    react_trace: list[dict[str, Any]] = []
 
     market_tc = SimpleNamespace(id="call_market", name="market_data", arguments={"period": "mtd"})
     goal_tc = SimpleNamespace(id="call_goal", name="start_research_goal", arguments={"objective": "x"})
     add_args = {"text": "metric", "provenance_kind": "single_tool", "tool_call_id": "call_market"}
     add_tc = SimpleNamespace(id="call_add", name="add_goal_evidence", arguments=dict(add_args))
 
-    agent._execute_single(market_tc, ContextBuilder, messages, trace, react_trace, 1)
-    agent._execute_single(goal_tc, ContextBuilder, messages, trace, react_trace, 2)
-    before_key = agent._identical_call_key("add_goal_evidence", add_tc.arguments)
-    agent._execute_single(add_tc, ContextBuilder, messages, trace, react_trace, 3)
-    after_key = agent._identical_call_key("add_goal_evidence", add_tc.arguments)
+    run_recorded_tool(agent, market_tc, ContextBuilder, messages, trace, 1)
+    run_recorded_tool(agent, goal_tc, ContextBuilder, messages, trace, 2)
+    before_key = agent.replay._identical_call_key("add_goal_evidence", add_tc.arguments)
+    run_recorded_tool(agent, add_tc, ContextBuilder, messages, trace, 3)
+    after_key = agent.replay._identical_call_key("add_goal_evidence", add_tc.arguments)
     trace.close()
 
     assert add.calls == [
@@ -212,7 +208,7 @@ def test_goal_evidence_runtime_injects_observed_calls_without_trace_pollution(tm
     assert add_tc.arguments == add_args
     assert before_key == after_key
 
-    entries = TraceWriter.read(run_dir, resolve_offloads=True)
+    entries = records_at(run_dir)
     add_trace = next(
         entry
         for entry in entries
@@ -234,17 +230,16 @@ def test_goal_evidence_runtime_includes_executed_error_calls(tmp_path: Path) -> 
     """Negative findings keep provenance to the tool call that returned the error."""
     risk = _ErrorCaptureTool("risk_xray")
     add = _CaptureTool("add_goal_evidence")
-    registry = ToolRegistry()
+    registry = ToolRegistry(policy=ToolPolicy.from_config(get_env_config()))
     registry.register(risk)
     registry.register(add)
-    agent = AgentLoop(registry=registry, llm=SimpleNamespace(), max_iterations=2)
+    agent = AgentRuntime(registry=registry, llm=SimpleNamespace(), max_iterations=2)
 
     run_dir = tmp_path / "run-error-provenance"
     run_dir.mkdir()
     agent.memory.run_dir = str(run_dir)
-    trace = TraceWriter(run_dir)
+    trace = recorder_at(run_dir)
     messages: list[dict[str, Any]] = []
-    react_trace: list[dict[str, Any]] = []
 
     risk_tc = SimpleNamespace(id="call_risk_error", name="risk_xray", arguments={"scope": "CEDEARS"})
     add_tc = SimpleNamespace(
@@ -257,8 +252,8 @@ def test_goal_evidence_runtime_includes_executed_error_calls(tmp_path: Path) -> 
         },
     )
 
-    agent._execute_single(risk_tc, ContextBuilder, messages, trace, react_trace, 1)
-    agent._execute_single(add_tc, ContextBuilder, messages, trace, react_trace, 2)
+    run_recorded_tool(agent, risk_tc, ContextBuilder, messages, trace, 1)
+    run_recorded_tool(agent, add_tc, ContextBuilder, messages, trace, 2)
     trace.close()
 
     assert add.calls[0]["_runtime_observed_tool_calls"] == [
@@ -266,11 +261,14 @@ def test_goal_evidence_runtime_includes_executed_error_calls(tmp_path: Path) -> 
     ]
 
 
-def test_observed_tool_call_ledger_lazy_initializes_for_internal_harnesses() -> None:
-    """Replay/compaction harnesses that bypass __init__ still get provenance state."""
-    agent = object.__new__(AgentLoop)
-
-    ledger = agent._observed_tool_call_ledger()
-
-    assert ledger == {}
-    assert agent._observed_tool_calls is ledger
+def test_refused_calls_are_not_provenance(tmp_path: Path) -> None:
+    """A call the policy refused never reached its tool, so it proves nothing."""
+    registry = ToolRegistry(policy=ToolPolicy.from_config(get_env_config()))
+    registry.register(_CaptureTool("market_data"))
+    registry.check_policy = lambda name, args: (False, "denied", args)
+    agent = AgentRuntime(registry=registry, llm=SimpleNamespace(), max_iterations=2)
+    agent.memory.run_dir = str(tmp_path)
+    trace = recorder_at(tmp_path / "thread")
+    call = SimpleNamespace(id="call_denied", name="market_data", arguments={})
+    run_recorded_tool(agent, call, ContextBuilder, [], trace, 1)
+    assert agent.replay.observed_tool_calls == {}

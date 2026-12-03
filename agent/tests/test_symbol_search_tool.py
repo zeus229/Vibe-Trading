@@ -7,6 +7,10 @@ All HTTP is mocked at the client functions the tool imports
 
 from __future__ import annotations
 
+from src.tools.path_utils import FileRoots
+from src.config.accessor import get_env_config
+
+
 import json
 from unittest.mock import patch
 
@@ -155,6 +159,42 @@ class TestSymbolSearchSuccess:
         assert candidate is not None
         assert candidate["symbol"] == "GGAL.BA"
         assert candidate["market"] == "ar"
+
+    def test_us_multiclass_share_maps_to_us_suffix(self):
+        # Yahoo writes Berkshire B as BRK-B. It must map to BRK-B.US (market
+        # "us"), not stay bare on "global" where the data layer cannot resolve
+        # it and an explicit BRK-B.US query finds nothing.
+        quote = {
+            "symbol": "BRK-B",
+            "shortname": "Berkshire Hathaway B",
+            "exchange": "NYQ",
+            "quoteType": "EQUITY",
+        }
+        candidate = ss._yahoo_candidate(quote)
+        assert candidate is not None
+        assert candidate["symbol"] == "BRK-B.US"
+        assert candidate["market"] == "us"
+
+    def test_eastmoney_and_yahoo_corroborate_the_same_share_class(self):
+        em = ss._eastmoney_candidate({"Code": "BRK_B", "QuoteID": "106.BRK_B"})
+        yahoo = ss._yahoo_candidate({"symbol": "BRK-B", "exchange": "NYQ", "quoteType": "EQUITY"})
+        merged = ss._merge_candidates([em, yahoo])
+        assert [c["symbol"] for c in merged] == ["BRK-B.US"]
+        assert "yahoo" in merged[0]["also_from"]
+        assert ss._eastmoney_candidate({"Code": "BWA", "QuoteID": "106.BW_A"}) is None
+
+    def test_crypto_hyphen_symbol_stays_native(self):
+        # BTC-USD must not gain a .US suffix merely because it has a hyphen.
+        quote = {
+            "symbol": "BTC-USD",
+            "shortname": "Bitcoin USD",
+            "exchange": "CCC",
+            "quoteType": "CRYPTOCURRENCY",
+        }
+        candidate = ss._yahoo_candidate(quote)
+        assert candidate is not None
+        assert candidate["symbol"] == "BTC-USD"
+        assert candidate["market"] == "global"
 
     def test_limit_clamped_and_applied(self):
         with patch.object(
@@ -859,7 +899,7 @@ class TestFxPairAlignment:
         assert candidate["venue"] == "Exness-MT5Trial8"
         assert candidate["profile_id"] == "mt5-paper-sdk"
 
-        ledger = GroundingLedger(run_dir=tmp_path, user_message=f"Quote {query}")
+        ledger = GroundingLedger(roots=FileRoots.from_config(get_env_config().api), run_dir=tmp_path, user_message=f"Quote {query}")
         ledger.ingest_tool_result(
             tool_name="search_symbol",
             arguments={"query": query},
@@ -1267,7 +1307,7 @@ def test_mt5_selected_identity_reaches_grounding_without_substitution(monkeypatc
         "status": "ok", "instruments": [{"symbol": native, "native_symbol": native, "market": market, "type": kind, "venue": "MT5"}]
     })
     result = ss.SymbolSearchTool().execute(query=query)
-    ledger = GroundingLedger(run_dir=tmp_path, user_message=f"Quote {query}")
+    ledger = GroundingLedger(roots=FileRoots.from_config(get_env_config().api), run_dir=tmp_path, user_message=f"Quote {query}")
     ledger.ingest_tool_result(tool_name="search_symbol", arguments={"query": query}, result=result, call_id="mt5-identity", success=True)
     assert json.loads(result)["data"]["candidates"][0]["native_symbol"] == native
     assert ledger.identity_status == "locked"
@@ -1284,7 +1324,7 @@ def test_mt5_ambiguous_catalog_leaves_grounding_unresolved(monkeypatch, tmp_path
         "status": "ok", "instruments": [{"native_symbol": name} for name in ("XAUUSDm", "XAUUSDz")]
     })
     result = ss.SymbolSearchTool().execute(query="XAUUSD")
-    ledger = GroundingLedger(run_dir=tmp_path, user_message="Quote XAUUSD")
+    ledger = GroundingLedger(roots=FileRoots.from_config(get_env_config().api), run_dir=tmp_path, user_message="Quote XAUUSD")
     ledger.ingest_tool_result(tool_name="search_symbol", arguments={"query": "XAUUSD"}, result=result, call_id="ambiguous-mt5", success=True)
     assert ledger.identity_status != "locked"
     assert ledger.identity_summary()["authorized_symbols"] == []
@@ -1309,7 +1349,7 @@ def test_eastmoney_market_zero_splits_beijing_from_shenzhen(quote_id: str, expec
     assert candidate["symbol"] == expected
 
 
-@pytest.mark.parametrize("query,expected", [("AAPL.US", "AAPL"), ("aapl.us", "AAPL"), ("BRK-B.US", "BRK-B")])
+@pytest.mark.parametrize("query,expected", [("AAPL.US", "AAPL"), ("aapl.us", "AAPL"), ("BRK-B.US", "BRK-B"), ("BRK.B.US", "BRK-B")])
 def test_project_us_suffix_is_translated_only_for_provider_search(monkeypatch, query, expected):
     calls = []
     monkeypatch.setattr(ss, "_search_selected_connector", lambda *args: ([], None, None))
@@ -1327,9 +1367,9 @@ def test_project_us_suffix_is_translated_only_for_provider_search(monkeypatch, q
     monkeypatch.setattr(ss, "_search_eastmoney", search)
     monkeypatch.setattr(ss, "_search_yahoo", search)
     result = json.loads(ss.SymbolSearchTool.execute.__wrapped__(ss.SymbolSearchTool(), query=query))
-    assert calls == [expected, expected]
+    assert calls == [expected.replace("-", "_"), expected]
     assert result["data"]["query"] == query
-    assert [c["symbol"] for c in result["data"]["candidates"]] == [expected + ".US"]
+    assert [c["symbol"] for c in result["data"]["candidates"]] == [query.upper()]
 
 
 def test_project_us_query_cannot_fabricate_identity_from_wrong_or_missing_hits(monkeypatch):

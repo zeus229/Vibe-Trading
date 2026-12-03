@@ -2,24 +2,51 @@
 
 This is not a market-data loader and never falls back to Yahoo/underlyings.
 Input bars are loaded from the exact consultar_mercado_ppi_instrumento tool
-result in the current session trace, never reconstructed by the model.
+result in the current session thread, never reconstructed by the model.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
+import re
 from datetime import date
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
 
 from src.agent.tools import BaseTool
 from src.config.paths import get_sessions_dir
+from src.session.thread import THREAD_FILENAME, ThreadLog
 from src.tools.technical_indicator_tool import (
     _compute_macd, _compute_rsi, _compute_sma,
 )
 
+_SHA256 = re.compile(r"[0-9a-f]{64}")
 _CONTRACT = "asistente_casa_ppi_market_data_v1"
+
+
+def _recorded_result(content: str, session_dir: Path) -> dict[str, Any] | None:
+    """Read a recorded result, following the receipt left for an oversized one.
+
+    The file is addressed by the digest in the host's thread record, inside this
+    session's own workspace, and must still match that digest.
+    """
+    try:
+        observed = json.loads(content)
+        ref = observed.get("_result_file")
+        if isinstance(ref, dict):
+            digest = str(ref.get("sha256") or "")
+            if not _SHA256.fullmatch(digest):
+                return None
+            raw = (session_dir / "workspace" / "tool-results" / digest / "result.json").read_bytes()
+            if hashlib.sha256(raw).hexdigest() != digest:
+                return None
+            observed = json.loads(raw)
+    except (AttributeError, OSError, TypeError, ValueError):
+        return None
+    return observed if isinstance(observed, dict) else None
 
 
 class CalculatePPIIndicatorsTool(BaseTool):
@@ -56,41 +83,34 @@ class CalculatePPIIndicatorsTool(BaseTool):
         """Select the longest exact BYMA history observed in this run."""
         if not self.session_id:
             return None
-        trace = get_sessions_dir() / self.session_id / "trace.jsonl"
-        try:
-            rows = [json.loads(line) for line in trace.read_text().splitlines() if line.strip()]
-        except (OSError, ValueError):
-            return None
-        last_start = max((i for i, row in enumerate(rows) if row.get("type") == "start"), default=-1)
-        if last_start < 0:
-            return None
-        if not any(row.get("type") == "tool_call"
-                   and row.get("tool") == self.name
-                   and row.get("call_id") == calculation_call_id
-                   for row in rows[last_start + 1:]):
+        session_dir = get_sessions_dir() / self.session_id
+        items = ThreadLog(session_dir / THREAD_FILENAME).read()
+        # Only evidence from the current turn counts.
+        turn_id = next((item.turn_id for item in reversed(items) if item.type == "turn_start"), None)
+        items = [item for item in items if turn_id is not None and item.turn_id == turn_id]
+        if not any(call["id"] == calculation_call_id and call["function"]["name"] == self.name
+                   for item in items if item.type == "assistant"
+                   for call in item.get("tool_calls") or []):
             return None
         candidates: list[tuple[dict[str, Any], str]] = []
-        for row in rows[last_start + 1:]:
-            if (row.get("type") != "tool_result"
-                    or row.get("tool") != "mcp_asistente_casa_consultar_mercado_ppi_instrumento"
-                    or row.get("status") != "ok"):
+        for item in items:
+            if (item.type != "tool_result"
+                    or item.get("name") != "mcp_asistente_casa_consultar_mercado_ppi_instrumento"
+                    or item.get("status") != "ok"):
                 continue
-            observed = row.get("result")
-            if isinstance(observed, str):
-                try:
-                    observed = json.loads(observed)
-                except ValueError:
-                    return None
-            if not isinstance(observed, dict) or observed.get("status") not in ("ok", "success", "available"):
+            observed = _recorded_result(item.get("content"), session_dir)
+            if observed is None:
+                return None
+            if observed.get("status") not in ("ok", "success", "available"):
                 continue
             data = observed.get("data")
-            if not isinstance(data, dict) or not isinstance(row.get("call_id"), str):
+            if not isinstance(data, dict):
                 continue
             if symbol and data.get("requested_symbol") != symbol:
                 continue
             if instrument_type and data.get("instrument_type") != instrument_type:
                 continue
-            candidates.append((data, row["call_id"]))
+            candidates.append((data, item.get("tool_call_id")))
         identities = {(data.get("requested_symbol"), data.get("instrument_type"), data.get("market"))
                       for data, _ in candidates}
         if len(identities) != 1:

@@ -1,3 +1,5 @@
+from src.product.tool_policy import ToolPolicy
+from src.config.accessor import get_env_config
 import json
 from types import SimpleNamespace
 
@@ -51,7 +53,7 @@ def test_scoped_registry_does_not_offer_live_or_trading_tools(kind):
     class LiveTool(sealed_report.SealedFinancialFacts):
         name = "trading_account"
 
-    registry = ToolRegistry()
+    registry = ToolRegistry(policy=ToolPolicy.from_config(get_env_config()))
     registry.register(LiveTool(_result(kind)))
     scoped, instruction = sealed_report.prepare_registry(registry, _result(kind))
     assert "trading_account" not in scoped
@@ -84,7 +86,7 @@ def test_weekly_risk_uses_sealed_weights_and_persisted_history(monkeypatch):
         return '{"status":"ok","data":{"volatility":0.1}}'
 
     monkeypatch.setattr(portfolio_risk_tool.PortfolioRiskXrayTool, "execute", native)
-    scoped, _ = sealed_report.prepare_registry(ToolRegistry(), result)
+    scoped, _ = sealed_report.prepare_registry(ToolRegistry(policy=ToolPolicy.from_config(get_env_config())), result)
     output = scoped.execute("sealed_weekly_risk", {})
     assert scoped.execute("sealed_weekly_risk", {}) == output
     assert seen == [
@@ -123,7 +125,7 @@ def test_ppi_document_lookup_is_bound_to_result(monkeypatch):
         pytest.fail("an authenticated PDF attachment must not call an OCR provider")
 
     monkeypatch.setattr(doc_reader_tool, "_get_ocr", deny_ocr)
-    scoped, _ = sealed_report.prepare_registry(ToolRegistry(), result)
+    scoped, _ = sealed_report.prepare_registry(ToolRegistry(policy=ToolPolicy.from_config(get_env_config())), result)
     assert json.loads(scoped.execute("sealed_ppi_document", {"document_id": "other"}))["status"] == "error"
     assert not reads
     good = scoped.execute("sealed_ppi_document", {"document_id": HASH})
@@ -142,7 +144,7 @@ def test_tool_projection_keeps_amounts_out_of_model_context():
         positions=[{"ticker": "A", "value_ars": 123456789, "pnl_ars": 123456789, "weight_pct": 37}],
         close_details=[{"price": 123456789, "pnl_pct": 2, "period_return_pct": 3}],
     )
-    scoped, _ = sealed_report.prepare_registry(ToolRegistry(), result)
+    scoped, _ = sealed_report.prepare_registry(ToolRegistry(policy=ToolPolicy.from_config(get_env_config())), result)
     response = scoped.execute("sealed_financial_facts", {})
     assert "123456789" not in response
     evidence = json.loads(response)["data"]["payload"]
@@ -154,7 +156,7 @@ def test_tool_projection_keeps_amounts_out_of_model_context():
 def test_sealed_attempt_rejects_unowned_or_scheduled_sessions_before_fetch(owner, title, monkeypatch):
     import asyncio
 
-    from src.session.service import SessionService
+    from src.session.factory import SessionAgentFactory
 
     def unexpected(*args):
         pytest.fail("a disallowed session must not load financial evidence")
@@ -162,7 +164,7 @@ def test_sealed_attempt_rejects_unowned_or_scheduled_sessions_before_fetch(owner
     monkeypatch.setattr(sealed_report, "load_report", unexpected)
     service = SimpleNamespace(store=SimpleNamespace(get_session=lambda _: SimpleNamespace(owner=owner, title=title)))
     outcome = asyncio.run(
-        SessionService._run_with_agent(
+        SessionAgentFactory.run(
             service,
             SimpleNamespace(session_id="test"),
             session_config={"asistente_casa_result_id": ID, "asistente_casa_content_hash": HASH},
@@ -174,14 +176,14 @@ def test_sealed_attempt_rejects_unowned_or_scheduled_sessions_before_fetch(owner
 def test_session_with_only_hash_fails_closed(monkeypatch):
     import asyncio
 
-    from src.session.service import SessionService
+    from src.session.factory import SessionAgentFactory
 
     monkeypatch.setattr(sealed_report, "get_env_value", lambda _: "true")
     service = SimpleNamespace(
         store=SimpleNamespace(get_session=lambda _: SimpleNamespace(owner=object(), title="financial report"))
     )
     outcome = asyncio.run(
-        SessionService._run_with_agent(
+        SessionAgentFactory.run(
             service,
             SimpleNamespace(session_id="test"),
             session_config={"asistente_casa_content_hash": HASH},
@@ -244,10 +246,11 @@ def test_reply_seal_requires_successful_grounding_from_runtime_tool():
     (None, {}),
 ])
 def test_sealed_tools_through_agent_loop(tmp_path, monkeypatch, tool, arguments):
-    from src.agent.loop import AgentLoop
+    from src.agent.runtime import AgentRuntime
     from src.memory.persistent import PersistentMemory
-    from src.providers.chat import LLMResponse, ToolCallRequest
-    from src.session.service import SessionService
+    from src.kernel.contracts import LLMResponse, ToolCallRequest
+    from src.session.runtime import SessionRuntime
+    from src.session.thread import ThreadLog
     from src.tools import doc_reader_tool
 
     result = _result("weekly" if tool == "sealed_weekly_risk" else "intraday")
@@ -259,36 +262,107 @@ def test_sealed_tools_through_agent_loop(tmp_path, monkeypatch, tool, arguments)
                         lambda *a: '{"status":"ok","text":"verified fixture"}')
     monkeypatch.setattr(sealed_report.SealedWeeklyRisk, "_risk",
                         '{"status":"ok","data":{"coverage":100}}')
-    registry, _ = sealed_report.prepare_registry(ToolRegistry(), result)
+    registry, briefing = sealed_report.prepare_registry(ToolRegistry(policy=ToolPolicy.from_config(get_env_config())), result)
     offered = []
+    systems = []
 
     class ScriptedProvider:
         def stream_chat(self, messages, tools=None, **kwargs):
             offered.append(tools)
+            systems.append(messages[0]["content"])
             if tool is not None and len(offered) == 1:
                 return LLMResponse(content="", tool_calls=[
                     ToolCallRequest(id="fixture-call", name=tool, arguments=arguments),
                 ])
             return LLMResponse(content="Observación de prueba sin montos ni órdenes.")
 
-    trail = []
-
-    def on_event(kind, data):
-        if kind in {"tool_call", "tool_result"}:
-            SessionService._record_tool_trail_event(trail, kind, data)
-
-    agent = AgentLoop(registry=registry, llm=ScriptedProvider(), max_iterations=3,
-                      event_callback=on_event,
+    runtime = SessionRuntime(ThreadLog(tmp_path / "session" / "thread.jsonl"), "session")
+    recorder = runtime.begin_turn("turn-1")
+    agent = AgentRuntime(registry=registry, llm=ScriptedProvider(), max_iterations=3,
+                         thread_recorder=recorder, system_instructions=briefing,
                       persistent_memory=PersistentMemory(memory_dir=tmp_path / "memory"))
     (tmp_path / "run").mkdir()
     agent.memory.run_dir = str(tmp_path / "run")
     reply = agent.run("Describe la evidencia de la sesión sellada.")
     assert reply["status"] == "success"
     assert "trading_account" not in registry
+    assert systems[0].endswith(briefing)
+    trail = [{"tool": item.get("name"), "status": item.get("status")}
+             for item in runtime.thread.turn_items("turn-1") if item.type == "tool_result"]
     if tool is not None:
         assert [(item["tool"], item["status"]) for item in trail] == [(tool, "ok")]
-        assert trail[0]["arguments"]["run_dir"] == str(tmp_path / "run")
         assert "run_dir" not in registry.get(tool).parameters["properties"]
     seal = sealed_report.successful_report_seal(result, reply["status"], trail)
     assert seal == ({key: result[key] for key in ("result_id", "content_hash", "input_manifest_hash")}
                     if tool == "sealed_financial_facts" else None)
+
+
+@pytest.mark.parametrize("consume", [True, False])
+def test_sealed_turn_through_session_service_is_isolated_and_attested(consume, tmp_path, monkeypatch):
+    """The whole attempt path keeps the sealed scope and only attests consumed evidence."""
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from src.agent.tools import BaseTool
+    from src.config.schema import AgentConfig
+    from src.session.events import EventBus
+    from src.session.models import Attempt, AuthMethod, Principal
+    from src.session.service import SessionService
+    from src.session.store import SessionStore
+
+    seen = {}
+
+    class Trading(BaseTool):
+        name = "trading_account"
+        description = "live"
+        parameters = {"type": "object", "properties": {}}
+
+        def execute(self, **kwargs):
+            pytest.fail("live tools must not run in a sealed session")
+
+    def build_registry(**kwargs):
+        seen["build"] = kwargs
+        registry = ToolRegistry(policy=kwargs["policy"])
+        registry.register(Trading())
+        return registry
+
+    class Agent:
+        def __init__(self, **kwargs):
+            seen["agent"] = kwargs
+
+        def run(self, *, user_message, history, session_id):
+            seen["history"] = history
+            recorder = seen["agent"]["thread_recorder"]
+            recorder.start(prompt=user_message, message={"role": "user", "content": user_message},
+                           model=None, provider=None)
+            if consume:
+                recorder.tool_result({"role": "tool", "tool_call_id": "c", "name": "sealed_financial_facts",
+                                      "content": "{}"}, status="ok")
+            return {"status": "success", "content": "texto"}
+
+    result = {**_result("intraday"), "input_manifest_hash": "b" * 64}
+    monkeypatch.setattr(sealed_report, "load_report", lambda *a: result)
+    monkeypatch.setattr("src.tools.build_registry", build_registry)
+    monkeypatch.setattr("src.agent.runtime.AgentRuntime", Agent)
+    monkeypatch.setattr("src.session.model_selection.chat_llm_for_session",
+                        lambda *a, **k: SimpleNamespace(aclose=AsyncMock()))
+    monkeypatch.setattr("src.config.loader.load_runtime_agent_config", lambda overrides=None: AgentConfig())
+    monkeypatch.setattr("src.session.service.get_shared_index", lambda: SimpleNamespace(
+        index_session=lambda *a: None, index_message=lambda *a: None))
+    service = SessionService(policy=ToolPolicy.from_config(get_env_config()),
+                             store=SessionStore(tmp_path / "sessions"), event_bus=EventBus(),
+                             runs_dir=tmp_path / "runs")
+    session = service.create_session(
+        title="informe", owner=Principal(subject="holder", auth_method=AuthMethod.SHARED_KEY),
+        config={"asistente_casa_result_id": ID, "asistente_casa_content_hash": HASH})
+    attempt = Attempt(session_id=session.session_id, prompt="informe")
+    service.store.create_attempt(attempt)
+    asyncio.run(service._run_attempt(session, attempt, include_shell_tools=True))
+
+    assert seen["build"]["agent_config"] is None and seen["build"]["host_tools"] is None
+    assert seen["build"]["include_shell_tools"] is False
+    assert seen["agent"]["persistent_memory"] is None and seen["history"] is None
+    assert "trading_account" not in seen["agent"]["registry"]
+    reply = [m for m in service.get_messages(session.session_id) if m.role == "assistant"][-1]
+    assert reply.metadata.get("sealed_financial_report") == (
+        {"result_id": ID, "content_hash": HASH, "input_manifest_hash": "b" * 64} if consume else None)

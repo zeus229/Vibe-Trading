@@ -88,6 +88,8 @@ def test_get_llm_settings_is_side_effect_free_and_hides_placeholders(
     assert not Path(body["env_path"]).is_absolute()
     assert body["env_path"].endswith(".env")
     assert body["reasoning_effort"] == "max"
+    advertised_providers = {provider["name"] for provider in body["providers"]}
+    assert advertised_providers.isdisjoint({"novita", "spark", "iflytek"})
     assert not (tmp_path / ".env").exists()
 
 
@@ -332,7 +334,7 @@ def test_update_deepseek_settings_uses_exact_reported_payload(
 
 
 @pytest.mark.parametrize("provider,key", [
-    ("deepseek", "DEEPSEEK_API_KEY"), ("opencode", "OPENCODE_API_KEY"), ("novita", "NOVITA_API_KEY"),
+    ("deepseek", "DEEPSEEK_API_KEY"), ("opencode", "OPENCODE_API_KEY"),
 ])
 def test_desktop_secure_mode_never_persists_injected_llm_key(
     client: TestClient,
@@ -767,8 +769,8 @@ def test_get_data_source_settings_lists_default_source_orders(
     orders = {entry["market"]: entry for entry in entries}
     assert set(orders) == {
         "a_share", "us_equity", "hk_equity", "india_equity", "kr_equity", "jp_equity",
-        "ca_equity", "ar_equity", "br_equity", "vietnam_equity", "uk_equity", "crypto", "futures",
-        "fund", "macro", "forex", "index",
+        "ca_equity", "ar_equity", "br_equity", "vietnam_equity", "uk_equity", "taiwan_equity", "europe_equity",
+        "crypto", "futures", "fund", "macro", "forex", "index",
     }
     a_share = orders["a_share"]
     assert a_share["env_var"] == "MARKET_DATA_ORDER_A_SHARE"

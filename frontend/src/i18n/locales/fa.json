@@ -15,7 +15,7 @@
     "shannon": "ارزیابی سبد سهام (Shannon)"
   },
   "app": {
-    "version": "v0.1.19"
+    "version": "v0.1.20"
   },
   "charts": {
     "noPriceData": "هنوز داده قیمتی برای این نماد وجود ندارد",
@@ -1144,7 +1144,9 @@
         "jp_equity": "سهام ژاپن",
         "kr_equity": "سهام کره",
         "ca_equity": "سهام کانادا",
+        "taiwan_equity": "سهام تایوان",
         "vietnam_equity": "سهام ویتنام",
+        "europe_equity": "سهام اروپا",
         "ar_equity": "سهام آرژانتین",
         "br_equity": "سهام برزیل",
         "uk_equity": "سهام بریتانیا",
@@ -1198,6 +1200,20 @@
     "reasoningStrength": "عمق استدلال",
     "unknownProvider": "ارائه‌دهنده ناشناخته",
     "unknownModel": "مدل ناشناخته",
+    "sessionModel": "Session model",
+    "inheritedModel": "Inherited",
+    "changeModel": "Change model",
+    "provider": "Provider",
+    "model": "Model",
+    "useInheritedModel": "Use inherited model",
+    "modelUpdated": "Session model updated",
+    "modelUpdateFailed": "Failed to update session model",
+    "compactContext": "Compact context",
+    "contextCompacted": "Context compacted",
+    "compactFailed": "Failed to compact context",
+    "forkFromHere": "Fork from here",
+    "sessionForked": "Session forked",
+    "forkFailed": "Failed to fork session",
     "connectionLostReconnect": "اتصال قطع شد، در حال اتصال دوباره…",
     "connectionRestored": "اتصال برقرار شد",
     "agentWorking": "شروع به کار…",
@@ -1217,6 +1233,8 @@
     "describeGoal": "هدف پژوهشی پیوست‌شده به این نشست را توصیف کنید",
     "placeholder": "مثلاً آزمون یک استراتژی ساده میانگین متحرک روی 000001.SZ در سال ۲۰۲۴",
     "send": "ارسال پیام",
+    "answerPlaceholder": "پاسخ را وارد کنید",
+    "toolResultImageAlt": "نتیجه ابزار",
     "messageInputLabel": "پیام به ایجنت",
     "inputHint": "Enter برای ارسال · Shift+Enter برای خط جدید",
     "editGoalObjectiveLabel": "ویرایش هدف پژوهشی",
@@ -1283,7 +1301,10 @@
       "failed": "ناموفق",
       "steps": "{{count}} گام",
       "continue": "ادامه",
-      "reattach": "اتصال دوباره"
+      "reattach": "اتصال دوباره",
+      "interrupted": "قطع شد — سرور پیش از پایان این نوبت دوباره راه‌اندازی شد",
+      "interruptedStep": "پیش از پایان قطع شد",
+      "partial": "هنگام توقف نوبت قطع شد"
     },
     "resumeConnector": "ازسرگیری کانکتور",
     "resumeConnectorTitle": "کلید قطع را پاک کنید و فعالیت کانکتور را دوباره فعال کنید",
@@ -1291,6 +1312,20 @@
     "failedToResumeConnector": "ازسرگیری کانکتور ناموفق بود.",
     "tokenUsage": {
       "live": "توکن"
+    },
+    "turnFailed": "اجرا ناموفق بود",
+    "notice": {
+      "compaction": "گفت‌وگوی قبلی خلاصه شد"
+    },
+    "queue": {
+      "placeholder": "پیامی اضافه کنید — پس از مرحلهٔ فعلی اضافه می‌شود",
+      "label": "پیام‌های در صف",
+      "queued": "در صف",
+      "delivering": "در حال پیوستن به گفت‌وگو…",
+      "discard": "حذف پیام در صف",
+      "discardFailed": "این پیام در حال پیوستن به گفت‌وگو است",
+      "failed": "قرار دادن پیام در صف ممکن نشد",
+      "send": "افزودن به صف"
     }
   },
   "runDetail": {
@@ -1484,7 +1519,9 @@
         "ar_equity": "سهام آرژانتین",
         "br_equity": "سهام برزیل",
         "uk_equity": "سهام بریتانیا",
+        "taiwan_equity": "سهام تایوان",
         "vietnam_equity": "سهام ویتنام",
+        "europe_equity": "سهام اروپا",
         "other": "سایر"
       }
     },
@@ -1764,7 +1801,10 @@
       "entry_cost_return": "هزینه ورود / ارزش اسمی سهام",
       "higher": "بالاتر",
       "lower": "پایین‌تر",
-      "equal": "برابر"
+      "equal": "برابر",
+      "scenarioBasis": "هر دو راهبرد از درخواست تکمیل‌شده و شبکه مشترک قیمت × نوسان استفاده می‌کنند. اختلاف، راهبرد منهای مبنا و صرفاً توصیفی است.",
+      "deltaGrid": "اختلاف سود و زیان",
+      "gridCapped": "شبکه‌های مقایسه حداکثر از {{count}} نقطه قیمت استفاده می‌کنند."
     }
   },
   "alphaZoo": {
@@ -1866,6 +1906,7 @@
     "universeOption": {
       "csi300": "CSI 300 (سهام A چین)",
       "sp500": "S&P 500 (آمریکا)",
+      "nifty100": "NIFTY 100 (هند)",
       "btc-usdt": "BTC-USDT (رمزارز)",
       "equity_cn": "سهام A چین",
       "equity_us": "سهام آمریکا",
@@ -1903,7 +1944,7 @@
     "selectAlphaForCompare": "انتخاب {{id}} برای مقایسه",
     "failedToLoadAlpha": "بارگذاری آلفا ناموفق بود",
     "failedToStartBench": "شروع بنچ ناموفق بود",
-    "singleAssetHint": "{{message}} برای IC مقطعی معنادار `sp500` یا `csi300` را امتحان کنید.",
+    "singleAssetHint": "{{message}} برای IC مقطعی معنادار `sp500`، `csi300` یا `nifty100` را امتحان کنید.",
     "benchStreamError": "خطای جریان بنچ",
     "job": "کار {{id}}…",
     "compareStreamError": "خطای جریان مقایسه",
@@ -2132,6 +2173,7 @@
     "presets": {
       "investment_committee": "بررسی کمیته سرمایه‌گذاری",
       "quant_strategy_desk": "میز استراتژی کمّی",
+      "research": "پژوهش",
       "value_investing_committee": "کمیته سرمایه‌گذاری ارزشی"
     }
   },
@@ -2545,7 +2587,7 @@
     "ready_tushare_ready": "Tushare تنظیم شده است. CSI 300 به مجوز داده روزانه، ضریب تعدیل و اعضای تاریخی نیز نیاز دارد.",
     "ready_tushare_token_missing": "CSI 300 به توکن Tushare و مجوز داده نیاز دارد. آن را در تنظیمات وارد کنید یا از S&P 500 استفاده کنید.",
     "ready_tushare_dependency_missing": "وابستگی Tushare را نصب کنید یا از S&P 500 استفاده کنید.",
-    "ready_single_asset": "BTC-USDT یک دارایی است؛ IC مقطعی به مجموعه‌ای از سهام نیاز دارد. CSI 300 یا S&P 500 را انتخاب کنید.",
+    "ready_single_asset": "BTC-USDT یک دارایی است؛ IC مقطعی به مجموعه‌ای از سهام نیاز دارد. CSI 300، S&P 500 یا NIFTY 100 را انتخاب کنید.",
     "stage_loading_data": "در حال بارگذاری مجموعه سهام و تاریخچه قیمت…",
     "stage_preparing_returns": "در حال آماده‌سازی بازده‌های آتی…",
     "stage_computing": "در حال محاسبه امتیاز عامل‌ها…",
@@ -2784,6 +2826,8 @@
     "failed": "ناموفق",
     "report": "گزارش پژوهش",
     "download": "دریافت JSON",
+    "downloadOosCsv": "CSV ارزش پرتفوی خارج از نمونه",
+    "downloadFoldsCsv": "CSV حسابرسی فولدها",
     "scenario": "سناریو",
     "return": "بازده",
     "drawdown": "افت سرمایه",

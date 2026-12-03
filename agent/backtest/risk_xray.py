@@ -185,6 +185,9 @@ def compute_risk_xray(
     w = np.array([weights[sym] for sym in kept], dtype=float)
     port = returns.to_numpy(dtype=float) @ w
     port_returns = pd.Series(port, index=returns.index)
+    # The row before the first valid return always has closes for every kept symbol.
+    first_return_position = frame[kept].index.get_loc(returns.index[0])
+    entry_label = frame[kept].index[first_return_position - 1]
 
     result: dict[str, Any] = {
         "inputs": {
@@ -198,10 +201,12 @@ def compute_risk_xray(
         "concentration": _concentration(w),
         "exposure": _exposure(w),
         "volatility": _volatility(port_returns, periods_per_year),
-        "risk_contributions": _risk_contributions(returns, w, port_returns, periods_per_year),
+        "risk_contributions": _risk_contributions(
+            returns, w, port_returns, periods_per_year
+        ),
         "drawdown": _drawdown(
             port_returns,
-            initial_label=str(aligned.index[0]),
+            initial_label=str(entry_label),
             complete=len(returns) == len(aligned) - 1,
         ),
         "tail_risk": _tail_risk(port_returns, var_levels),
@@ -341,7 +346,10 @@ def _drawdown(
     dd = (equity - peak) / peak
     trough_idx = dd.idxmin()
     pre_trough = equity.loc[:trough_idx]
-    start_idx = port.index[0] if float(pre_trough.max()) < 1.0 else pre_trough.idxmax()
+    if float(pre_trough.max()) < 1.0:
+        start_idx = initial_label if initial_label is not None else port.index[0]
+    else:
+        start_idx = pre_trough.idxmax()
     return {
         "max_drawdown": _finite(float(dd.loc[trough_idx])),
         "max_drawdown_start": str(start_idx),
@@ -392,15 +400,16 @@ def _correlation(returns: pd.DataFrame, port: pd.Series) -> dict[str, Any]:
         }
     corr = returns.corr().to_numpy(dtype=float)
     n = corr.shape[0]
-    off_diag = [abs(corr[i, j]) for i in range(n) for j in range(i + 1, n)]
-    avg_pairwise = float(np.mean(off_diag)) if off_diag else None
+    # A flat holding has undefined correlations; it must not hide valid pairs.
+    pairs = [
+        (i, j) for i in range(n) for j in range(i + 1, n)
+        if math.isfinite(corr[i, j])
+    ]
+    avg_pairwise = float(np.mean([abs(corr[i, j]) for i, j in pairs])) if pairs else None
 
     max_pair = None
-    if off_diag:
-        i, j = max(
-            ((i, j) for i in range(n) for j in range(i + 1, n)),
-            key=lambda pair: abs(corr[pair[0], pair[1]]),
-        )
+    if pairs:
+        i, j = max(pairs, key=lambda pair: abs(corr[pair[0], pair[1]]))
         max_pair = {
             "symbols": [str(returns.columns[i]), str(returns.columns[j])],
             "corr": _finite(float(corr[i, j])),

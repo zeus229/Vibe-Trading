@@ -7,13 +7,15 @@ import json
 
 import pytest
 
+from src.tools.path_utils import FileRoots
+from src.config.accessor import get_env_config
 from evals.grounding import GroundingLedger
 
 pytestmark = pytest.mark.unit
 
 
 def _verdict(tmp_path, value, expression, refs, payload):
-    ledger = GroundingLedger(run_dir=tmp_path, user_message="Analyze my portfolio risk")
+    ledger = GroundingLedger(roots=FileRoots.from_config(get_env_config().api), run_dir=tmp_path, user_message="Analyze my portfolio risk")
     ledger.ingest_tool_result(
         tool_name="asistente_casa_portfolio_risk_xray",
         arguments={},

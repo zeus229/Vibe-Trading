@@ -15,7 +15,7 @@
     "shannon": "Portföy analizi (Shannon)"
   },
   "app": {
-    "version": "v0.1.19"
+    "version": "v0.1.20"
   },
   "charts": {
     "noPriceData": "Bu sembol için henüz fiyat verisi yok",
@@ -1102,7 +1102,9 @@
         "jp_equity": "Japonya hisseleri",
         "kr_equity": "Kore hisseleri",
         "ca_equity": "Kanada hisseleri",
+        "taiwan_equity": "Tayvan Hisseleri",
         "vietnam_equity": "Vietnam hisseleri",
+        "europe_equity": "Avrupa hisseleri",
         "crypto": "Kripto",
         "futures": "Vadeli işlemler",
         "fund": "Fonlar",
@@ -1158,6 +1160,20 @@
     "reasoningStrength": "Akıl yürütme düzeyi",
     "unknownProvider": "Bilinmeyen sağlayıcı",
     "unknownModel": "Bilinmeyen model",
+    "sessionModel": "Oturum modeli",
+    "inheritedModel": "Devralınan",
+    "changeModel": "Modeli değiştir",
+    "provider": "Sağlayıcı",
+    "model": "Model seçimi",
+    "useInheritedModel": "Devralınan modeli kullan",
+    "modelUpdated": "Oturum modeli güncellendi",
+    "modelUpdateFailed": "Oturum modeli güncellenemedi",
+    "compactContext": "Bağlamı sıkıştır",
+    "contextCompacted": "Bağlam sıkıştırıldı",
+    "compactFailed": "Bağlam sıkıştırılamadı",
+    "forkFromHere": "Buradan çatalla",
+    "sessionForked": "Oturum çatallandı",
+    "forkFailed": "Oturum çatallanamadı",
     "connectionLostReconnect": "Bağlantı kesildi, yeniden bağlanıyor…",
     "connectionRestored": "Bağlantı yeniden kuruldu",
     "agentWorking": "Çalışmaya başlıyorum…",
@@ -1177,6 +1193,8 @@
     "describeGoal": "Bu oturuma eklenecek araştırma hedefini açıklayın",
     "placeholder": "Örn. 000001.SZ üzerinde 2024 yılı için basit hareketli ortalama stratejisini test et",
     "send": "Mesaj gönder",
+    "answerPlaceholder": "Yanıt yazın",
+    "toolResultImageAlt": "Araç sonucu",
     "messageInputLabel": "Aracıya mesaj",
     "inputHint": "Göndermek için Enter · Yeni satır için Shift+Enter",
     "editGoalObjectiveLabel": "Araştırma hedefini düzenle",
@@ -1242,7 +1260,10 @@
       "failed": "Başarısız",
       "steps": "{{count}} adım",
       "continue": "Devam et",
-      "reattach": "Yeniden bağlan"
+      "reattach": "Yeniden bağlan",
+      "interrupted": "Kesildi — bu tur bitmeden sunucu yeniden başlatıldı",
+      "interruptedStep": "Bitmeden kesildi",
+      "partial": "Tur durdurulurken kesildi"
     },
     "resumeConnector": "Bağlantıyı sürdür",
     "resumeConnectorTitle": "Acil durdurmayı kaldır ve bağlantı faaliyetlerini yeniden etkinleştir",
@@ -1251,6 +1272,20 @@
     "messageTooLong": "Mesaj, ekler ve ekip talimatlarıyla birlikte {{limit}} karakteri aşıyor. Göndermeden önce kısaltın.",
     "tokenUsage": {
       "live": "belirteç"
+    },
+    "turnFailed": "Yürütme başarısız oldu",
+    "notice": {
+      "compaction": "Önceki konuşma özetlendi"
+    },
+    "queue": {
+      "placeholder": "Mesaj ekleyin — mevcut adımdan sonra katılır",
+      "label": "Sıradaki mesajlar",
+      "queued": "Sırada",
+      "delivering": "Konuşmaya katılıyor…",
+      "discard": "Sıradaki mesajı kaldır",
+      "discardFailed": "Bu mesaj zaten konuşmaya katılıyor",
+      "failed": "Mesaj sıraya alınamadı",
+      "send": "Sıraya al"
     }
   },
   "runDetail": {
@@ -1418,7 +1453,9 @@
         "ar_equity": "Arjantin hisseleri",
         "br_equity": "Brezilya hisseleri",
         "uk_equity": "Birleşik Krallık hisseleri",
-        "vietnam_equity": "Vietnam hisseleri"
+        "taiwan_equity": "Tayvan Hisseleri",
+        "vietnam_equity": "Vietnam hisseleri",
+        "europe_equity": "Avrupa hisseleri"
       }
     },
     "attribution": "Getiri ayrıştırması",
@@ -1724,7 +1761,10 @@
       "entry_cost_return": "Giriş maliyeti / hisse nominali",
       "higher": "Daha yüksek",
       "lower": "Daha düşük",
-      "equal": "Eşit"
+      "equal": "Eşit",
+      "scenarioBasis": "İki strateji de tamamlanmış isteği ve aynı spot × oynaklık ızgarasını kullanır. Fark, strateji eksi temeldir ve yalnızca açıklayıcıdır.",
+      "deltaGrid": "Kâr/zarar farkı",
+      "gridCapped": "Karşılaştırma ızgaraları en fazla {{count}} spot noktası kullanır."
     }
   },
   "alphaZoo": {
@@ -1826,6 +1866,7 @@
     "universeOption": {
       "csi300": "CSI 300 (Çin A hisseleri)",
       "sp500": "S&P 500 (ABD)",
+      "nifty100": "NIFTY 100 (Hindistan)",
       "btc-usdt": "BTC-USDT (Kripto)",
       "equity_cn": "Çin A hisseleri",
       "equity_us": "ABD hisseleri",
@@ -1863,7 +1904,7 @@
     "selectAlphaForCompare": "{{id}} alfasını karşılaştırmak için seç",
     "failedToLoadAlpha": "Alfa yüklenemedi",
     "failedToStartBench": "Değerlendirme başlatılamadı",
-    "singleAssetHint": "{{message}} Anlamlı bir kesitsel IC için `sp500` veya `csi300` deneyin.",
+    "singleAssetHint": "{{message}} Anlamlı bir kesitsel IC için `sp500`, `csi300` veya `nifty100` deneyin.",
     "benchStreamError": "Değerlendirme akışı hatası",
     "job": "İş {{id}}…",
     "compareStreamError": "Karşılaştırma akışı hatası",
@@ -2092,6 +2133,7 @@
     "presets": {
       "investment_committee": "Yatırım komitesi incelemesi",
       "quant_strategy_desk": "Nicel strateji masası",
+      "research": "Araştırma",
       "value_investing_committee": "Değer yatırımı komitesi"
     }
   },
@@ -2545,7 +2587,7 @@
     "ready_tushare_ready": "Tushare yapılandırılmış. CSI 300 ayrıca günlük veri, düzeltme faktörü ve tarihsel bileşen izinleri gerektirir.",
     "ready_tushare_token_missing": "CSI 300 için Tushare belirteci ve veri izinleri gerekir. Ayarlar’da yapılandırın veya S&P 500 kullanın.",
     "ready_tushare_dependency_missing": "Tushare bağımlılığını yükleyin veya S&P 500 kullanın.",
-    "ready_single_asset": "BTC-USDT tek bir varlıktır; kesitsel IC bir hisse evreni gerektirir. CSI 300 veya S&P 500 seçin.",
+    "ready_single_asset": "BTC-USDT tek bir varlıktır; kesitsel IC bir hisse evreni gerektirir. CSI 300, S&P 500 veya NIFTY 100 seçin.",
     "stage_loading_data": "Hisse evreni ve fiyat geçmişi yükleniyor…",
     "stage_preparing_returns": "İleri dönem getiriler hazırlanıyor…",
     "stage_computing": "Faktör puanları hesaplanıyor…",
@@ -2784,6 +2826,8 @@
     "failed": "Başarısız",
     "report": "Araştırma raporu",
     "download": "JSON indir",
+    "downloadOosCsv": "Örneklem dışı portföy değeri CSV",
+    "downloadFoldsCsv": "Fold denetimi CSV",
     "scenario": "Senaryo",
     "return": "Getiri",
     "drawdown": "Düşüş",

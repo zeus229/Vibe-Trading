@@ -6,6 +6,8 @@ Blocks synchronously until the run completes and returns a JSON summary.
 
 from __future__ import annotations
 
+from src.product.tool_policy import ToolPolicy
+
 import json
 import logging
 import re
@@ -506,6 +508,7 @@ class SwarmTool(BaseTool):
     def __init__(
         self,
         *,
+        policy: ToolPolicy,
         include_shell_tools: bool = False,
         event_callback: Any | None = None,
         session_id: str | None = None,
@@ -517,16 +520,26 @@ class SwarmTool(BaseTool):
             include_shell_tools: Whether worker registries may include shell
                 execution tools requested by presets.
             event_callback: Optional session event bridge used by the web chat.
-            session_id: Session that owns this call. Used to index the run so a
-                later user stop from the same session can still reach it.
-            cancel_event: Cancellation flag shared with the hosting AgentLoop.
+            session_id: Session that owns this call. The run is indexed by ID
+                for explicit cancellation after the tool returns.
+            cancel_event: Cancellation flag shared with the hosting AgentRuntime.
                 Polled while waiting on the run so a user stop ends the wait
                 instead of leaving the tool blocked for the whole budget.
         """
+        self.policy = policy
         self.include_shell_tools = include_shell_tools
         self._event_callback = event_callback
         self._session_id = session_id
         self._cancel_event = cancel_event
+        self._capture_usage = None
+
+    def bind_turn_cancel(self, cancel_event: Any) -> None:
+        """Share the host's cancellation signal for the duration of the tool wait."""
+        self._cancel_event = cancel_event
+
+    def bind_turn_usage(self, capture_usage: Any) -> None:
+        """Capture the originating turn's usage sink at launch."""
+        self._capture_usage = capture_usage
 
     def _emit_session_event(self, event_type: str, data: dict[str, Any]) -> None:
         """Forward swarm status to the hosting session SSE channel if present."""
@@ -557,7 +570,7 @@ class SwarmTool(BaseTool):
             )
 
         from src.config import load_swarm_agent_config
-        from src.swarm.runtime import SwarmRuntime, register_active_run, unregister_active_run
+        from src.swarm.runtime import SwarmRuntime
         from src.swarm.store import SwarmStore, swarm_runs_root
 
         swarm_base_dir = swarm_runs_root()
@@ -570,6 +583,7 @@ class SwarmTool(BaseTool):
         from src.config.accessor import get_env_config
 
         runtime = SwarmRuntime(
+            policy=self.policy,
             store=store,
             max_workers=get_env_config().swarm.swarm_max_workers,
             agent_config=agent_config,
@@ -626,12 +640,15 @@ class SwarmTool(BaseTool):
                     {"run_id": current_run_id, "event": payload},
                 )
 
+            record_usage = self._capture_usage() if self._capture_usage is not None else None
             run = runtime.start_run(
                 preset,
                 variables,
                 live_callback=_live_callback if self._event_callback is not None else None,
                 include_shell_tools=self.include_shell_tools,
                 **({"resume_from": resume_from} if resume_from is not None else {}),
+                **({"session_id": self._session_id} if self._session_id is not None else {}),
+                **({"record_usage": record_usage} if record_usage is not None else {}),
             )
         except FileNotFoundError as exc:
             return json.dumps(
@@ -640,7 +657,7 @@ class SwarmTool(BaseTool):
             )
         except ValueError as exc:
             return json.dumps(
-                {"status": "error", "error": f"Invalid DAG: {exc}"},
+                {"status": "error", "error_code": "invalid_swarm_request", "error": f"Cannot start the swarm: {exc}"},
                 ensure_ascii=False,
             )
         except Exception as exc:
@@ -672,59 +689,42 @@ class SwarmTool(BaseTool):
 
         t0 = time.monotonic()
         max_wait = _max_wait_seconds()
-        # Index the run so a user stop arriving after this call returns (budget
-        # exhausted, or from the HTTP cancel endpoint holding a different
-        # runtime) can still reach it.
-        if self._session_id is not None:
-            register_active_run(run_id, self._session_id, lambda: runtime.cancel_run(run_id))
-        # Only a terminal run leaves the index. On the timeout path the worker
-        # threads are still alive, so dropping the entry there would make a
-        # later user stop unable to reach them.
-        settled = False
-        try:
-            while time.monotonic() - t0 < max_wait:
-                if self._cancel_event is not None:
-                    # wait() returns as soon as the flag is set, so a stop does
-                    # not have to sit out the poll interval.
-                    if self._cancel_event.wait(_POLL_INTERVAL_SECONDS):
-                        settled = True
-                        return self._stop_cancelled_run(
-                            runtime, store, run_id, preset, variables
-                        )
-                else:
-                    time.sleep(_POLL_INTERVAL_SECONDS)
-
-                loaded = store.load_run(run_id)
-                if loaded is None:
-                    settled = True
-                    return json.dumps(
-                        {"status": "error", "error": f"Run {run_id} disappeared"},
-                        ensure_ascii=False,
+        while time.monotonic() - t0 < max_wait:
+            if self._cancel_event is not None:
+                # A stop does not have to sit out the poll interval.
+                if self._cancel_event.wait(_POLL_INTERVAL_SECONDS):
+                    return self._stop_cancelled_run(
+                        runtime, store, run_id, preset, variables
                     )
+            else:
+                time.sleep(_POLL_INTERVAL_SECONDS)
 
-                reconciled = store.reconcile_run(loaded, write=True)
-                if reconciled.status.value in ("completed", "failed", "cancelled"):
-                    settled = True
-                    return _format_result(reconciled, preset, variables)
-
-            # Wait budget elapsed but the run is still in flight. Do NOT cancel —
-            # the daemon thread keeps working and the agent can decide to wait
-            # more (re-invoke with the returned run_id) or hand off partial state
-            # to the user. Cancelling here used to throw away minutes of LLM cost
-            # whenever a preset legitimately ran past the budget.
             loaded = store.load_run(run_id)
-            if loaded is not None:
-                return _format_result(
-                    store.reconcile_run(loaded, write=True), preset, variables, timed_out=True
+            if loaded is None:
+                return json.dumps(
+                    {"status": "error", "error": f"Run {run_id} disappeared"},
+                    ensure_ascii=False,
                 )
 
-            return json.dumps(
-                {"status": "timeout", "error": f"Swarm run {run_id} timed out after {max_wait}s"},
-                ensure_ascii=False,
+            reconciled = store.reconcile_run(loaded, write=True)
+            if reconciled.status.value in ("completed", "failed", "cancelled"):
+                return _format_result(reconciled, preset, variables)
+
+        # Honor a parent stop through the end of the wait budget.
+        if self._cancel_event is not None and self._cancel_event.is_set():
+            return self._stop_cancelled_run(runtime, store, run_id, preset, variables)
+
+        # Wait budget elapsed. Return the run ID without cancelling the run.
+        loaded = store.load_run(run_id)
+        if loaded is not None:
+            return _format_result(
+                store.reconcile_run(loaded, write=True), preset, variables, timed_out=True
             )
-        finally:
-            if settled:
-                unregister_active_run(run_id)
+
+        return json.dumps(
+            {"status": "timeout", "error": f"Swarm run {run_id} timed out after {max_wait}s"},
+            ensure_ascii=False,
+        )
 
     def _stop_cancelled_run(
         self,

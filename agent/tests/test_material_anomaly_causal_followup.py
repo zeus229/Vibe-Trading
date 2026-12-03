@@ -9,7 +9,7 @@ pytestmark = pytest.mark.unit
 
 def test_system_prompt_requires_material_anomaly_causal_followup() -> None:
     """Material quantitative anomalies must be verified and causally investigated."""
-    from src.agent.context import _SYSTEM_PROMPT
+    from src.product.context import _SYSTEM_PROMPT
 
     normalized_prompt = " ".join(_SYSTEM_PROMPT.split())
 
@@ -22,7 +22,7 @@ def test_system_prompt_requires_material_anomaly_causal_followup() -> None:
 
 def test_system_prompt_does_not_authorize_outlier_rewriting() -> None:
     """An extreme observation alone must never authorize history mutation."""
-    from src.agent.context import _SYSTEM_PROMPT
+    from src.product.context import _SYSTEM_PROMPT
 
     normalized_prompt = " ".join(_SYSTEM_PROMPT.split())
 

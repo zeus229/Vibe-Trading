@@ -1,6 +1,9 @@
 """Focused isolation and calculation contracts for Asistente Casa PPI research."""
 from __future__ import annotations
 
+import hashlib
+from src.product.tool_policy import ToolPolicy
+from src.config.accessor import get_env_config
 import json
 import asyncio
 from datetime import date, timedelta
@@ -9,12 +12,15 @@ from types import SimpleNamespace
 
 import pytest
 
+from src.session.thread import ThreadLog
 from src.config.schema import AgentConfig, MCPServerConfig
 from src.tools.ppi_conversation_scope import (
     allow_ppi_conversation_tools,
     scope_asistente_casa_agent_config,
 )
 from src.tools.ppi_indicators_tool import CalculatePPIIndicatorsTool
+
+_MCP = "mcp_asistente_casa_consultar_mercado_ppi_instrumento"
 
 
 def _config(allowed=None):
@@ -84,6 +90,14 @@ def _payload(n=83):
 
 
 
+def _record(log, turn, call_id, content, *, calculation="call_calc1234"):
+    log.append("turn_start", turn, prompt="test")
+    log.append("tool_result", turn, tool_call_id=call_id, name=_MCP, content=content, status="ok")
+    log.append("assistant", turn, tool_calls=[
+        {"id": calculation, "type": "function", "function": {"name": "calculate_ppi_indicators", "arguments": "{}"}},
+    ])
+
+
 @pytest.fixture
 def observed_ppi(tmp_path: Path, monkeypatch):
     monkeypatch.setattr("src.tools.ppi_indicators_tool.get_sessions_dir", lambda: tmp_path)
@@ -92,14 +106,8 @@ def observed_ppi(tmp_path: Path, monkeypatch):
         directory = tmp_path / "test-session"
         directory.mkdir(exist_ok=True)
         wrapper = {"status": status, "data": data}
-        rows = [
-            {"type": "start"},
-            {"type": "tool_result", "tool": "mcp_asistente_casa_consultar_mercado_ppi_instrumento",
-             "call_id": "call_abcdef1234", "status": "ok", "result": wrapper},
-            {"type": "tool_call", "tool": "calculate_ppi_indicators",
-             "call_id": "call_calc1234", "args": {}},
-        ]
-        (directory / "trace.jsonl").write_text("\n".join(json.dumps(row) for row in rows) + "\n")
+        log = ThreadLog(directory / "thread.jsonl")
+        _record(log, "turn-1", "call_abcdef1234", json.dumps(wrapper))
         return CalculatePPIIndicatorsTool(default_session_id="test-session"), wrapper
 
     return make_tool
@@ -183,8 +191,7 @@ def test_ppi_indicators_reject_fabricated_or_stale_bars(observed_ppi, tmp_path):
     assert trusted["ok"] is True
     assert trusted["latest_close"] == wrapper["data"]["bars"][-1]["close"]
     assert not json.loads(tool.execute(symbol="MSFT.BA", _runtime_call_id="call_calc1234"))["ok"]
-    with (tmp_path / "test-session/trace.jsonl").open("a") as stream:
-        stream.write(json.dumps({"type": "start"}) + "\n")
+    ThreadLog(tmp_path / "test-session/thread.jsonl").append("turn_start", "turn-2", prompt="later")
     assert not json.loads(tool.execute(_runtime_call_id="call_calc1234"))["ok"]
 
 
@@ -193,10 +200,9 @@ def test_ppi_indicators_reject_ambiguous_instruments(observed_ppi, tmp_path):
     other = json.loads(json.dumps(wrapper))
     other["data"]["requested_symbol"] = "MSFT.BA"
     other["data"]["symbol"] = "MSFT"
-    with (tmp_path / "test-session/trace.jsonl").open("a") as stream:
-        stream.write(json.dumps({"type": "tool_result",
-                                 "tool": "mcp_asistente_casa_consultar_mercado_ppi_instrumento",
-                                 "call_id": "call_msft", "status": "ok", "result": other}) + "\n")
+    ThreadLog(tmp_path / "test-session/thread.jsonl").append(
+        "tool_result", "turn-1", tool_call_id="call_msft", name=_MCP,
+        content=json.dumps(other), status="ok")
     assert not json.loads(tool.execute(_runtime_call_id="call_calc1234"))["ok"]
     selected = json.loads(tool.execute(symbol="XLV.BA", instrument_type="CEDEARS",
                                        _runtime_call_id="call_calc1234"))
@@ -209,7 +215,7 @@ def test_ppi_indicator_tool_is_registered_for_session_only(observed_ppi):
 
     tool, wrapper = observed_ppi(_payload())
     assert tool.session_id == "test-session"
-    registry = build_registry(session_id="test-session")
+    registry = build_registry(policy=ToolPolicy.from_config(get_env_config()), session_id="test-session")
     assert registry.get("calculate_ppi_indicators").session_id == "test-session"
     result = json.loads(registry.execute("calculate_ppi_indicators", {}))
     assert result["ok"] is False
@@ -219,21 +225,67 @@ def test_ppi_indicator_tool_is_registered_for_session_only(observed_ppi):
     assert result["ok"] is True
 
 
-def test_agent_loop_injects_calculator_call_id():
-    from src.agent.loop import AgentLoop
+def _oversized(tmp_path, wrapper):
+    raw = json.dumps(wrapper)
+    digest = hashlib.sha256(raw.encode()).hexdigest()
+    saved = tmp_path / "test-session/workspace/tool-results" / digest / "result.json"
+    saved.parent.mkdir(parents=True)
+    saved.write_text(raw)
+    return saved, json.dumps({"_result_file": {"path": "/ignored/by/reader", "sha256": digest}})
 
-    class Registry:
-        def execute(self, name, args):
-            assert name == "calculate_ppi_indicators"
-            assert args["_runtime_call_id"] == "call_host_exact"
+
+def test_ppi_indicators_follow_oversized_result_receipt(tmp_path, monkeypatch):
+    monkeypatch.setattr("src.tools.ppi_indicators_tool.get_sessions_dir", lambda: tmp_path)
+    saved, receipt = _oversized(tmp_path, {"status": "ok", "data": _payload()})
+    _record(ThreadLog(tmp_path / "test-session/thread.jsonl"), "turn-1", "call_big", receipt)
+    tool = CalculatePPIIndicatorsTool(default_session_id="test-session")
+    result = json.loads(tool.execute(_runtime_call_id="call_calc1234"))
+    assert result["ok"] is True and result["source_call_id"] == "call_big"
+    saved.write_text(saved.read_text().replace("XLV", "MSFT"))
+    assert not json.loads(tool.execute(_runtime_call_id="call_calc1234"))["ok"]
+
+
+@pytest.mark.parametrize("digest", ["../../escape", "a" * 64, "", None])
+def test_ppi_indicators_reject_unverifiable_receipts(digest, tmp_path, monkeypatch):
+    monkeypatch.setattr("src.tools.ppi_indicators_tool.get_sessions_dir", lambda: tmp_path)
+    _record(ThreadLog(tmp_path / "test-session/thread.jsonl"), "turn-1", "call_big",
+            json.dumps({"_result_file": {"sha256": digest}}))
+    tool = CalculatePPIIndicatorsTool(default_session_id="test-session")
+    assert not json.loads(tool.execute(_runtime_call_id="call_calc1234"))["ok"]
+
+
+def test_runtime_overrides_model_supplied_calculator_call_id():
+    from src.agent.runtime import AgentRuntime
+    from src.agent.tools import BaseTool, ToolRegistry
+
+    seen = []
+
+    class Calculator(BaseTool):
+        name = "calculate_ppi_indicators"
+        description = "capture"
+        parameters = {"type": "object", "properties": {}}
+        is_readonly = True
+
+        def execute(self, **kwargs):
+            seen.append(kwargs)
             return '{"ok": true}'
 
-    loop = AgentLoop.__new__(AgentLoop)
-    loop.registry = Registry()
-    loop._is_tool_readonly = lambda name: True
-    loop._emit = lambda *args: None
-    result, elapsed = loop._invoke_tool("calculate_ppi_indicators", {}, call_id="call_host_exact")
+    registry = ToolRegistry(policy=ToolPolicy.from_config(get_env_config()))
+    registry.register(Calculator())
+    agent = AgentRuntime(registry=registry, llm=SimpleNamespace())
+    result, _ = agent.invocation._invoke_tool(
+        "calculate_ppi_indicators", {"_runtime_call_id": "call_forged"}, call_id="call_host_exact")
     assert json.loads(result)["ok"] is True
+    assert seen[0]["_runtime_call_id"] == "call_host_exact"
+
+
+def test_child_agents_never_get_the_session_calculator(observed_ppi, tmp_path):
+    from src.tools import build_registry
+    from src.tools.spawn_agent_tool import child_registry
+
+    parent = build_registry(policy=ToolPolicy.from_config(get_env_config()), session_id="test-session")
+    assert parent.get("calculate_ppi_indicators") is not None
+    assert child_registry(parent, tmp_path).get("calculate_ppi_indicators") is None
 
 
 def test_real_session_service_scopes_api_and_scheduled_attempts(tmp_path, monkeypatch):
@@ -251,7 +303,7 @@ def test_real_session_service_scopes_api_and_scheduled_attempts(tmp_path, monkey
 
     def build_registry(**kwargs):
         allowed = kwargs["agent_config"].mcp_servers["asistente-casa"].enabled_tools
-        registry = ToolRegistry()
+        registry = ToolRegistry(policy=ToolPolicy.from_config(get_env_config()))
         registry._tools["calculate_ppi_indicators"] = object()
         seen.append({"allowed": allowed, "registry": registry})
         return registry
@@ -265,15 +317,15 @@ def test_real_session_service_scopes_api_and_scheduled_attempts(tmp_path, monkey
 
     monkeypatch.setattr("src.session.service.get_shared_index", lambda: Index())
     monkeypatch.setattr("src.tools.build_registry", build_registry)
-    monkeypatch.setattr("src.agent.loop.AgentLoop", Agent)
+    monkeypatch.setattr("src.agent.runtime.AgentRuntime", Agent)
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
     llm = SimpleNamespace(aclose=AsyncMock())
-    monkeypatch.setattr("src.providers.chat.ChatLLM", lambda: llm)
+    monkeypatch.setattr("src.session.model_selection.chat_llm_for_session", lambda *a, **k: llm)
     monkeypatch.setattr("src.memory.persistent.PersistentMemory", lambda: object())
     monkeypatch.setattr("src.config.loader.load_runtime_agent_config", lambda overrides=None: _config())
-    service = SessionService(store=SessionStore(tmp_path / "sessions"),
+    service = SessionService(policy=ToolPolicy.from_config(get_env_config()), store=SessionStore(tmp_path / "sessions"),
                              event_bus=EventBus(), runs_dir=tmp_path / "runs")
     principal = Principal(subject="shared-key-holder", auth_method=AuthMethod.SHARED_KEY)
     interactive = service.create_session(title="PPI audit", owner=principal)
@@ -281,7 +333,7 @@ def test_real_session_service_scopes_api_and_scheduled_attempts(tmp_path, monkey
 
     async def exercise():
         for session in (interactive, scheduled):
-            await service._run_with_agent(Attempt(session_id=session.session_id, prompt="test"),
+            await service._factory.run(Attempt(session_id=session.session_id, prompt="test"),
                                           messages=[], session_config={})
 
     asyncio.run(exercise())

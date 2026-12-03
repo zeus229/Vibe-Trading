@@ -8,6 +8,8 @@ that module is ever added back to this tree, it stays excluded from the
 conversational agent by policy rather than by mere absence.
 """
 
+from src.product.tool_policy import ToolPolicy
+from src.config.accessor import get_env_config
 from src.tools import _DISABLED_LOCAL_TOOL_NAMES, build_registry
 
 
@@ -16,10 +18,10 @@ def test_legacy_direct_portfolio_tool_name_is_on_the_disabled_list():
 
 
 def test_legacy_direct_portfolio_tool_is_not_registered():
-    registry = build_registry()
+    registry = build_registry(policy=ToolPolicy.from_config(get_env_config()))
     assert registry.get("asistente_casa_portfolio") is None
 
 
 def test_native_portfolio_summary_remains_available():
-    registry = build_registry()
+    registry = build_registry(policy=ToolPolicy.from_config(get_env_config()))
     assert registry.get("portfolio_summary") is not None

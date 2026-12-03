@@ -1,16 +1,24 @@
 """Provider capability and diagnostic regression tests."""
 
 from __future__ import annotations
-from src.providers import llm as _provider_adapters
+
+from src.product.tool_policy import ToolPolicy
+from src.config.accessor import get_env_config
+
+from src.providers.adapters import openai as openai_adapter
 
 from src.providers import settings as _provider_configuration
 
 import json
+
+import pytest
 import os
 from unittest.mock import patch
 
-from src.providers.registry import get_provider_capabilities
-from src.providers.llm import build_llm, provider_diagnostics
+from src.providers.registry import get_provider_capabilities, provider_names
+from src.providers.llm import build_llm
+from src.providers.diagnostics import provider_diagnostics
+from src.providers.settings import get_llm_credentials, resolve_config
 
 
 def test_provider_diagnostics_redacts_secrets_and_proxy_values() -> None:
@@ -29,7 +37,7 @@ def test_provider_diagnostics_redacts_secrets_and_proxy_values() -> None:
     }
 
     with patch.dict(os.environ, env, clear=True):
-        diagnostics = provider_diagnostics()
+        diagnostics = provider_diagnostics(policy=ToolPolicy.from_config(get_env_config()))
 
     encoded = json.dumps(diagnostics, sort_keys=True)
     assert diagnostics["provider"] == "deepseek"
@@ -68,29 +76,11 @@ def test_provider_capabilities_are_provider_specific() -> None:
     assert openrouter.send_reasoning_content is False
 
 
-def test_spark_capabilities_use_generic_openai_path() -> None:
-    """iFlytek Spark rides the plain OpenAI-compatible path; iflytek is an alias."""
-    spark = get_provider_capabilities("spark", "4.0Ultra")
-
-    assert spark.name == "spark"
-    assert spark.api_key_env == "SPARK_API_KEY"
-    assert spark.base_url_env == "SPARK_BASE_URL"
-    assert spark.capture_reasoning is False
-    assert spark.send_reasoning_content is False
-    assert spark.openrouter_reasoning_body is False
-    assert get_provider_capabilities("iflytek", "4.0Ultra") is spark
-
-
-def test_novita_capabilities_use_generic_openai_path() -> None:
-    """Novita AI rides the plain OpenAI-compatible path with no capability flags."""
-    novita = get_provider_capabilities("novita", "moonshotai/kimi-k3")
-
-    assert novita.name == "novita"
-    assert novita.api_key_env == "NOVITA_API_KEY"
-    assert novita.base_url_env == "NOVITA_BASE_URL"
-    assert novita.capture_reasoning is False
-    assert novita.send_reasoning_content is False
-    assert novita.openrouter_reasoning_body is False
+def test_retired_presets_are_absent_from_provider_lookup() -> None:
+    retired = {"novita", "spark", "iflytek"}
+    assert provider_names().isdisjoint(retired)
+    for name in retired:
+        assert get_provider_capabilities(name).name == "openai"
 
 
 def test_reasoning_effort_extra_body_is_openrouter_only() -> None:
@@ -112,8 +102,8 @@ def test_reasoning_effort_extra_body_is_openrouter_only() -> None:
         "VIBE_TRADING_DEEPSEEK_ADAPTER": "openai-compatible",
     }
     with patch.dict(os.environ, env, clear=True):
-        with patch.object(_provider_adapters, "ChatOpenAIWithReasoning", _FakeChatOpenAI):
-            build_llm()
+        with patch.object(openai_adapter, "ChatOpenAIWithReasoning", _FakeChatOpenAI):
+            build_llm(policy=ToolPolicy.from_config(get_env_config()))
 
     assert captured["extra_body"] is None
 
@@ -135,8 +125,8 @@ def test_kimi_user_agent_header_is_moonshot_only() -> None:
         "LANGCHAIN_MODEL_NAME": "kimi-k2.6",
     }
     with patch.dict(os.environ, env, clear=True):
-        with patch.object(_provider_adapters, "ChatOpenAIWithReasoning", _FakeChatOpenAI):
-            build_llm()
+        with patch.object(openai_adapter, "ChatOpenAIWithReasoning", _FakeChatOpenAI):
+            build_llm(policy=ToolPolicy.from_config(get_env_config()))
 
     assert captured["default_headers"]["User-Agent"].startswith("Vibe-Trading/")
 
@@ -148,8 +138,8 @@ def test_kimi_user_agent_header_is_moonshot_only() -> None:
         "LANGCHAIN_MODEL_NAME": "gpt-4",
     }
     with patch.dict(os.environ, env, clear=True):
-        with patch.object(_provider_adapters, "ChatOpenAIWithReasoning", _FakeChatOpenAI):
-            build_llm()
+        with patch.object(openai_adapter, "ChatOpenAIWithReasoning", _FakeChatOpenAI):
+            build_llm(policy=ToolPolicy.from_config(get_env_config()))
 
     assert "default_headers" not in captured
 
@@ -172,16 +162,16 @@ def test_kimi_user_agent_respects_moonshot_user_agent_env_var() -> None:
         "MOONSHOT_USER_AGENT": "MyCustomAgent/2.0",
     }
     with patch.dict(os.environ, env, clear=True):
-        with patch.object(_provider_adapters, "ChatOpenAIWithReasoning", _FakeChatOpenAI):
-            build_llm()
+        with patch.object(openai_adapter, "ChatOpenAIWithReasoning", _FakeChatOpenAI):
+            build_llm(policy=ToolPolicy.from_config(get_env_config()))
 
     assert captured["default_headers"]["User-Agent"] == "MyCustomAgent/2.0"
 
     captured.clear()
     del env["MOONSHOT_USER_AGENT"]
     with patch.dict(os.environ, env, clear=True):
-        with patch.object(_provider_adapters, "ChatOpenAIWithReasoning", _FakeChatOpenAI):
-            build_llm()
+        with patch.object(openai_adapter, "ChatOpenAIWithReasoning", _FakeChatOpenAI):
+            build_llm(policy=ToolPolicy.from_config(get_env_config()))
 
     assert captured["default_headers"]["User-Agent"].startswith("Vibe-Trading/")
 
@@ -220,9 +210,9 @@ def test_nvidia_build_passes_only_capability_headers() -> None:
         "LANGCHAIN_MODEL_NAME": "nvidia/nemotron-3-ultra-550b-a55b",
     }
     with patch.dict(os.environ, env, clear=True):
-        with patch.object(_provider_adapters, "ChatOpenAIWithReasoning", _FakeChatOpenAI):
+        with patch.object(openai_adapter, "ChatOpenAIWithReasoning", _FakeChatOpenAI):
             _provider_configuration._dotenv_loaded = True
-            build_llm()
+            build_llm(policy=ToolPolicy.from_config(get_env_config()))
 
     assert captured["vibe_provider"] == "nvidia"
     assert captured["default_headers"]["User-Agent"].startswith("Vibe-Trading/")
@@ -253,9 +243,45 @@ def test_deepseek_native_adapter_is_used_when_available(monkeypatch) -> None:
     }
 
     with patch.dict(os.environ, env, clear=True):
-        llm = build_llm()
+        llm = build_llm(policy=ToolPolicy.from_config(get_env_config()))
 
     assert isinstance(llm, _FakeChatDeepSeek)
     assert captured["model"] == "deepseek-v4-pro"
     assert captured["api_key"] == "ds-test"
     assert captured["base_url"] == "https://api.deepseek.com/v1"
+
+
+@pytest.mark.parametrize("name", ["novita", "spark", "iflytek", "Spark"])
+def test_a_removed_provider_is_refused_instead_of_falling_back_to_openai(name: str) -> None:
+    env = {
+        "LANGCHAIN_PROVIDER": name,
+        "LANGCHAIN_MODEL_NAME": "spark-max",
+        "OPENAI_API_KEY": "sk-openai-test",
+        "OPENAI_BASE_URL": "https://example.invalid/v1",
+    }
+    with pytest.raises(ValueError, match=r"removed in Vibe-Trading 0\.1\.20"):
+        get_llm_credentials(name, "spark-max", environment=env)
+    with pytest.raises(ValueError, match="LANGCHAIN_PROVIDER=openai"):
+        resolve_config(environment=env)
+
+
+def test_an_unknown_provider_that_was_never_catalogued_keeps_its_fallback() -> None:
+    env = {"OPENAI_API_KEY": "sk-openai-test", "OPENAI_BASE_URL": "https://example.invalid/v1"}
+    creds = get_llm_credentials("not-a-catalogued-name", "m", environment=env)
+    assert creds["base_url"] == "https://example.invalid/v1"
+
+
+@pytest.mark.parametrize("provider", ["spark", "custom"])
+def test_preflight_reports_a_refused_provider_without_crashing_startup(monkeypatch, tmp_path, provider):
+    import src.preflight as preflight
+
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    monkeypatch.setenv("LANGCHAIN_PROVIDER", provider)
+    monkeypatch.setenv("LANGCHAIN_MODEL_NAME", "m1")
+    monkeypatch.setattr("src.providers.settings._ensure_dotenv", lambda: None)
+    monkeypatch.setattr("src.providers.settings._sync_provider_env", lambda: None)
+
+    result = preflight._check_llm_provider()
+
+    assert result.status == "error"
+    assert result.critical is True

@@ -10,7 +10,7 @@ from src.portfolio.compact import CompactPortfolioError, compact_snapshot
 from src.portfolio.service import PortfolioService
 from src.tools.portfolio_tool import PortfolioSummaryTool
 from src.config.limits import truncate_tool_result
-from src.agent.instrument_identity import IdentityLedger
+from src.product.identity.ledger import IdentityLedger
 
 
 def snapshot():

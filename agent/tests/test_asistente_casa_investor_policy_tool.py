@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from src.product.tool_policy import ToolPolicy
+from src.config.accessor import get_env_config
 import json
 
 import pytest
@@ -45,7 +47,7 @@ def _policy():
 
 
 def test_tool_is_registered_and_readonly():
-    registry = build_registry()
+    registry = build_registry(policy=ToolPolicy.from_config(get_env_config()))
     tool = registry.get("asistente_casa_investor_policy")
     assert tool is not None
     assert tool.is_readonly is True
