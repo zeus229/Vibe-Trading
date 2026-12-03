@@ -80,6 +80,15 @@ No executable main patch has proven redundant without validation. Do not change 
 - PR #99: one representative SEC filing test when separately authorized; do not merge old code blindly.
 - Finish sealed financial reports first; OAuth renewal remains a separate owner action. Do not start new development or model runs solely to reduce divergence.
 
+## Final administrative closure (2026-12-03)
+
+Supersedes the remaining branch/worktree dispositions in the preceding audit. Codex completed local and remote cleanup; ChatGPT independently verified four remote branches, sole open draft PR #99, and all 14 archive-tag references in GitHub.
+
+- Removed the clean, inactive vibe-byma-upstream worktree and integrated local/remote feat/byma-equity-upstream (fe61c62d). Removed the clean vibe-native-equity-pilot-20260919 worktree and archived local exp/ac-native-equities-risk-xray-20260919 (6aca37c4). Removed integrated local sync branches chore/sync-upstream-v0.1.20 (3def07ed) and sync/upstream-b74c4c81-20261117 (43deae5b). The two retired worktrees occupied 216 MB; this is reported directory size, not a measured net free-space delta.
+- Local-only feat/native-cash-signed-pending-20261017 retired after preserving exact head ed40227670920d683d0aec3817f45047454784f0 in verified remote tag archive/20261203/feat/native-cash-signed-pending-20261017. Codex comparison: e8e88c8c (available/pending/total cash) and ed402276 (per-position ARS P/L) superseded by PR #84. Partial aggregate P/L intentionally excluded from canonical portfolio total; do not restore it. Minor outdated comment in service.py remains, no runtime change needed.
+- Final remote branches: main, feat/byma-equity-cedear-backtest (04c6d8b4), feat/web-reader-targeted-sections (3dcb51bc, PR #99), feat/hermes-package-comparison-session (0392af4e). 24 -> 4 total branches; 14 archive tags under archive/20261203/. Final local branches: main (production a41d8b75) and feat/byma-equity-cedear-backtest. Final worktrees: vibe-trading-prod, vibe-byma-backtest, and detached vibe-trading at cc54832c with pre-existing local changes; preserve the latter untouched.
+- Administrative cleanup closed. No executable code changes, tests, service restarts or deployment. VM health and PPI_TRADING_DISABLED=True confirmed by Codex. Production remains a41d8b75; subsequent commits are documentation-only. OAuth renewal deferred by owner. Sealed report natural-run acceptance remains separate and must not be inferred from Vibe update validation. No additional cleanup or functional simplification required now.
+
 ## Joint ACCIONES + CEDEARS risk through the Asistente Casa adapter (2026-11-17)
 
 `asistente_casa_portfolio_risk_xray` accepts `asset_type="ACCIONES+CEDEARS"`: one
