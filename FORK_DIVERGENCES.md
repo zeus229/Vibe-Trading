@@ -49,6 +49,37 @@ GitHub search returned no open upstream PR authored by zeus229; check exact head
 Production acceptance and remaining OAuth renewal/integrated report validation are recorded in Asistente Casa docs/operations/VIBE_INTEGRATION.md. Do not rebuild or restart Vibe for this administrative cleanup.
 
 
+## Post-v0.1.20 cleanup result (2026-12-03)
+
+Supersedes the branch dispositions above. Codex completed administrative cleanup; ChatGPT verified the final remote inventory and all 13 archive tags via GitHub. No code, production, upstream refs, credentials or reports changed; no tests or model calls were performed. Production remains on a41d8b75; documentation commits are not a deployment requirement.
+
+- 19 remote branches deleted (24 total including main -> 5). Six ancestor branches removed: chore/sidebar-nexo-url-20261030, codex/financial-report-cut, contrib/grounding-generic-gaps-pr2, feat/codex-oauth-discovery-upstream, feat/run-discovery-tool, integ/upstream-3cbb167e-byma.
+- 13 divergent branches archived and then deleted. Verified refs/tags/archive/20261203/<branch> point directly to the previously inventoried commits: codex/document-local-validation 93fb3e3b; contrib/structured-financial-facts-black 818c827e; contrib/structured-financial-facts-dco 845e98ea; contrib/structured-financial-research-upstream d346d01c; contrib/web-reader-gateway-deadline-upstream f691498d; docs/vibe-v0118-update-preflight-20261022 9ce306d6; exp/ac-native-equities-risk-xray-20260919 6aca37c4; feat/structured-financial-research-artifacts dd5fe2db; fix/canonical-equity-risk-grounded-output 4c2563e1; fix/grounding-iso-currency-path-20261103 e2ae912c; fix/grounding-ratio-display-failclosed-20261014 fbf78ba8; fix/upstream-derived-multi-refs 02808424; test/grounding-upstream-contract-probe f8a40015.
+- Codex compared archived financial-facts contribution with native code (identical validator/tool), contributor guide and gateway-deadline contribution (already covered), old equity pilot (superseded by canonical AC Risk X-Ray), and retired numeric grounding work (offline diagnostics only). Archive tags preserve the exact originals; no need to revive branches.
+
+### Remaining remote branches
+
+| Branch | Disposition |
+|---|---|
+| main | Canonical integrated code |
+| feat/byma-equity-cedear-backtest | Protect unique backtesting development |
+| feat/web-reader-targeted-sections | Protect sole open fork PR #99 |
+| feat/byma-equity-upstream | Ancestor; retain until associated clean worktree is retired |
+| feat/hermes-package-comparison-session | Unique MCP fixed argument/allowed-value and authenticated-user controls; preserve pending future use-case decision |
+
+No open upstream PRs reported. VM retains seven local branches: main (production), feat/byma-equity-cedear-backtest, feat/byma-equity-upstream, exp/ac-native-equities-risk-xray-20260919 (archived), chore/sync-upstream-v0.1.20, sync/upstream-b74c4c81-20261117, and local-only feat/native-cash-signed-pending-20261017 (two exclusive commits on pending cash/profit, inspect and preserve before any deletion). Detached vibe-trading checkout cc54832c has pre-existing local modifications: do not touch. Clean worktrees vibe-byma-upstream and vibe-native-equity-pilot-20260919 are retirement candidates after active-reference checks. No remaining local deletion is certified by this record.
+
+### Code comparison and decisions
+
+No executable main patch has proven redundant without validation. Do not change the running release for administrative cleanup. Preserve canonical portfolio, cash/currency, identity, PPI scope/calculator, observed goal evidence, compaction, optimizer/risk, sealed reports, proxy/Nexo, verified PDF and document deadlines.
+
+- Lowest-risk future cleanup: compare old grounding test cases with upstream offline diagnostics; preserve live microcompact backtest evidence test and rename the Codex call-ID test rather than deleting it. Targeted tests only.
+- Presentation/anomaly preferences in product/context.py may move to runtime AGENTS.md after a paired risk/technical PPI/anomaly check; permissions and financial controls stay in code.
+- Goal completion guidance is not equivalent to upstream; measure before removal. Observed-call validation is unique and stays.
+- Optimizer delegates mathematics to upstream; retain. Sensitivity tool needs usage/semantic-equivalence evidence before any removal.
+- PR #99: one representative SEC filing test when separately authorized; do not merge old code blindly.
+- Finish sealed financial reports first; OAuth renewal remains a separate owner action. Do not start new development or model runs solely to reduce divergence.
+
 ## Joint ACCIONES + CEDEARS risk through the Asistente Casa adapter (2026-11-17)
 
 `asistente_casa_portfolio_risk_xray` accepts `asset_type="ACCIONES+CEDEARS"`: one
