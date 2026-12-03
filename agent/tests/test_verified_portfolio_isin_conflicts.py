@@ -1,7 +1,8 @@
 """Verified portfolio listing identity must fail closed on ambiguity."""
 import pytest
 
-from src.agent.instrument_identity import IdentityLedger
+from src.product.identity.authorization import match_authorized_symbol
+from src.product.identity.ledger import IdentityLedger
 
 pytestmark = pytest.mark.unit
 
@@ -144,8 +145,8 @@ def test_market_data_on_conflicting_isin_is_blocked_with_identity_conflict(tmp_p
 def test_locked_ba_identity_never_authorizes_bare_ticker_by_suffix(tmp_path):
     ledger = IdentityLedger(run_dir=tmp_path, user_message="Analyze verified holdings")
     ingest(ledger, row("AR0000000001", "GGAL.BA"))
-    assert ledger._match_authorized_symbol("GGAL", {"GGAL.BA"}) is None
-    assert ledger._match_authorized_symbol("GGAL.BA", {"GGAL.BA"}) == "GGAL.BA"
+    assert match_authorized_symbol("GGAL", {"GGAL.BA"}) is None
+    assert match_authorized_symbol("GGAL.BA", {"GGAL.BA"}) == "GGAL.BA"
     # A non-BA listing keeps the upstream bare-ticker uniqueness rule.
-    assert ledger._match_authorized_symbol("AAPL", {"AAPL.US"}) == "AAPL.US"
+    assert match_authorized_symbol("AAPL", {"AAPL.US"}) == "AAPL.US"
 

@@ -15,7 +15,7 @@
     "shannon": "保有銘柄の診断（Shannon）"
   },
   "app": {
-    "version": "v0.1.19"
+    "version": "v0.1.20"
   },
   "navigation": {
     "menu": "機能を見る",
@@ -1138,7 +1138,9 @@
         "jp_equity": "日本株",
         "kr_equity": "韓国株",
         "ca_equity": "カナダ株",
+        "taiwan_equity": "台湾株",
         "vietnam_equity": "ベトナム株",
+        "europe_equity": "欧州株式",
         "ar_equity": "アルゼンチン株",
         "br_equity": "ブラジル株",
         "uk_equity": "英国株",
@@ -1192,6 +1194,20 @@
     "reasoningStrength": "推論強度",
     "unknownProvider": "不明なプロバイダー",
     "unknownModel": "不明なモデル",
+    "sessionModel": "Session model",
+    "inheritedModel": "Inherited",
+    "changeModel": "Change model",
+    "provider": "Provider",
+    "model": "Model",
+    "useInheritedModel": "Use inherited model",
+    "modelUpdated": "Session model updated",
+    "modelUpdateFailed": "Failed to update session model",
+    "compactContext": "Compact context",
+    "contextCompacted": "Context compacted",
+    "compactFailed": "Failed to compact context",
+    "forkFromHere": "Fork from here",
+    "sessionForked": "Session forked",
+    "forkFailed": "Failed to fork session",
     "connectionLostReconnect": "接続が切断されました。再接続しています…",
     "connectionRestored": "接続が復元されました",
     "agentWorking": "作業を始めています…",
@@ -1211,6 +1227,8 @@
     "describeGoal": "このセッションに添付するリサーチ目標を記述してください",
     "placeholder": "例: 000001.SZ で単純な移動平均戦略を2024年について検証する",
     "send": "送信",
+    "answerPlaceholder": "回答を入力",
+    "toolResultImageAlt": "ツールの結果",
     "messageInputLabel": "エージェントへのメッセージ",
     "inputHint": "Enter で送信 · Shift+Enter で改行",
     "editGoalObjectiveLabel": "リサーチ目標を編集",
@@ -1277,7 +1295,10 @@
       "failed": "失敗",
       "steps": "{{count}} ステップ",
       "continue": "続行",
-      "reattach": "再接続"
+      "reattach": "再接続",
+      "interrupted": "中断されました — このターンが終わる前にサーバーが再起動しました",
+      "interruptedStep": "完了前に中断されました",
+      "partial": "ターン停止時に途切れました"
     },
     "resumeConnector": "コネクタを再開",
     "resumeConnectorTitle": "キルスイッチを解除してコネクタ活動を再開",
@@ -1285,6 +1306,20 @@
     "failedToResumeConnector": "コネクタの再開に失敗しました。",
     "tokenUsage": {
       "live": "トークン"
+    },
+    "turnFailed": "実行に失敗しました",
+    "notice": {
+      "compaction": "以前の会話は要約されました"
+    },
+    "queue": {
+      "placeholder": "メッセージを追加 — 現在のステップの後に加わります",
+      "label": "待機中のメッセージ",
+      "queued": "待機中",
+      "delivering": "会話に追加しています…",
+      "discard": "待機中のメッセージを削除",
+      "discardFailed": "このメッセージはすでに会話に追加されています",
+      "failed": "メッセージを待機列に追加できませんでした",
+      "send": "待機列に追加"
     }
   },
   "runDetail": {
@@ -1478,7 +1513,9 @@
         "ar_equity": "アルゼンチン株",
         "br_equity": "ブラジル株",
         "uk_equity": "英国株",
+        "taiwan_equity": "台湾株",
         "vietnam_equity": "ベトナム株",
+        "europe_equity": "欧州株式",
         "other": "その他"
       }
     },
@@ -1758,7 +1795,10 @@
       "entry_cost_return": "参入費用／株式想定元本",
       "higher": "上回る",
       "lower": "下回る",
-      "equal": "同じ"
+      "equal": "同じ",
+      "scenarioBasis": "両方の戦略で完了済みリクエストと共通のスポット×IVグリッドを使用します。差分は戦略マイナス基準で、説明のみを目的とします。",
+      "deltaGrid": "損益差分",
+      "gridCapped": "比較グリッドは最大 {{count}} 個のスポット点を使用します。"
     }
   },
   "alphaZoo": {
@@ -1860,6 +1900,7 @@
     "universeOption": {
       "csi300": "CSI 300 (中国 A 株)",
       "sp500": "S&P 500 (米国)",
+      "nifty100": "NIFTY 100 (インド)",
       "btc-usdt": "BTC-USDT (暗号資産)",
       "equity_cn": "中国 A 株",
       "equity_us": "米国株式",
@@ -1897,7 +1938,7 @@
     "selectAlphaForCompare": "{{id}} を比較対象に選択",
     "failedToLoadAlpha": "アルファの読み込みに失敗しました",
     "failedToStartBench": "ベンチマークテストを開始できませんでした",
-    "singleAssetHint": "{{message}} 有意なクロスセクション IC を得るには、`sp500` または `csi300` をお試しください。",
+    "singleAssetHint": "{{message}} 有意なクロスセクション IC を得るには、`sp500`、`csi300`、`nifty100` をお試しください。",
     "benchStreamError": "ベンチマークテストのストリームエラー",
     "job": "ジョブ {{id}}…",
     "compareStreamError": "比較ストリームエラー",
@@ -2132,6 +2173,7 @@
     "presets": {
       "investment_committee": "投資委員会レビュー",
       "quant_strategy_desk": "クオンツ戦略デスク",
+      "research": "リサーチ",
       "value_investing_committee": "バリュー投資委員会"
     }
   },
@@ -2545,7 +2587,7 @@
     "ready_tushare_ready": "Tushare設定済み。CSI 300には日次価格、調整係数、過去の構成銘柄の権限も必要です。",
     "ready_tushare_token_missing": "CSI 300にはTushareトークンとデータ権限が必要です。設定するかS&P 500を選んでください。",
     "ready_tushare_dependency_missing": "TushareをインストールするかS&P 500を選んでください。",
-    "ready_single_asset": "BTC-USDTは単一資産です。横断面ICには株式ユニバースが必要です。CSI 300かS&P 500を選んでください。",
+    "ready_single_asset": "BTC-USDTは単一資産です。横断面ICには株式ユニバースが必要です。CSI 300、S&P 500、NIFTY 100のいずれかを選んでください。",
     "stage_loading_data": "銘柄と過去の価格を取得中…",
     "stage_preparing_returns": "将来リターンを準備中…",
     "stage_computing": "因子スコアを計算中…",
@@ -2784,6 +2826,8 @@
     "failed": "失敗",
     "report": "リサーチレポート",
     "download": "JSONをダウンロード",
+    "downloadOosCsv": "アウト・オブ・サンプルの資産推移 CSV",
+    "downloadFoldsCsv": "フォールド監査 CSV",
     "scenario": "シナリオ",
     "return": "リターン",
     "drawdown": "ドローダウン",

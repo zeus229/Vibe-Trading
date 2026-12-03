@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 
+from src.tools.path_utils import FileRoots
+from src.config.accessor import get_env_config
 from evals.grounding import GroundingLedger
 from src.tools.backtest_tool import BacktestTool
 
@@ -29,7 +31,7 @@ def _ingest(ledger: GroundingLedger, stdout: str, *, status: str = "ok", exit_co
 
 
 def test_envelope_bookkeeping_is_not_evidence(tmp_path):
-    ledger = GroundingLedger(run_dir=tmp_path, user_message="Analiza GGAL")
+    ledger = GroundingLedger(roots=FileRoots.from_config(get_env_config().api), run_dir=tmp_path, user_message="Analiza GGAL")
     _ingest(ledger, "done")
 
     assert [r for r in ledger._evidence if r.tool == "backtest"] == []
@@ -38,7 +40,7 @@ def test_envelope_bookkeeping_is_not_evidence(tmp_path):
 def test_labelled_json_stdout_from_model_code_is_not_evidence(tmp_path):
     # Fork policy: numbers printed by model-authored code are unverifiable, so a
     # labelled JSON object in stdout cannot ground an observed figure.
-    ledger = GroundingLedger(run_dir=tmp_path, user_message="Analiza GGAL")
+    ledger = GroundingLedger(roots=FileRoots.from_config(get_env_config().api), run_dir=tmp_path, user_message="Analiza GGAL")
     _ingest(ledger, 'TECHNICAL_METRICS={"GGAL.BA":{"sma21":6933.5288,"vol20_ann":0.302052}}')
 
     result = ledger.validate_final_answer(
@@ -50,7 +52,7 @@ def test_labelled_json_stdout_from_model_code_is_not_evidence(tmp_path):
 
 
 def test_failed_backtest_stdout_never_becomes_evidence(tmp_path):
-    ledger = GroundingLedger(run_dir=tmp_path, user_message="Analiza GGAL")
+    ledger = GroundingLedger(roots=FileRoots.from_config(get_env_config().api), run_dir=tmp_path, user_message="Analiza GGAL")
     _ingest(ledger, 'TECHNICAL_METRICS={"GGAL.BA":{"vol20_ann":0.302052}}', status="error", exit_code=1)
 
     result = ledger.validate_final_answer(

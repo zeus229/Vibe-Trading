@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from src.agent.loop import _is_cleared, _microcompact
+from src.session.compaction_ops import _is_cleared, _microcompact
 from src.tools.financial_rigor_tool import FinancialRigorTool
 from src.tools.portfolio_tool import PortfolioSummaryTool
 from src.tools.technical_indicator_tool import TechnicalIndicatorTool

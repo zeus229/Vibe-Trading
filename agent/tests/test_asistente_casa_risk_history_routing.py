@@ -169,7 +169,7 @@ def test_tool_source_asistente_casa_never_calls_generic_market_fetcher(monkeypat
 
 
 def test_canonical_equity_risk_routing_policy_is_explicit():
-    from src.agent.context import _SYSTEM_PROMPT
+    from src.product.context import _SYSTEM_PROMPT
     from src.tools.asistente_casa_portfolio_risk_tool import AsistenteCasaPortfolioRiskXrayTool
     canonical = "mcp_asistente_casa_consultar_riesgo_acciones_canonico"
     assert canonical in _SYSTEM_PROMPT

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from src.agent.instrument_identity import IdentityLedger
+from src.product.identity.ledger import IdentityLedger
 from src.market_data import detect_source
 from src.portfolio.normalization import normalize_position, value_position
 

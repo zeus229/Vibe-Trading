@@ -15,7 +15,7 @@
     "shannon": "Portfolio diagnosis (Shannon)"
   },
   "app": {
-    "version": "v0.1.19"
+    "version": "v0.1.20"
   },
   "charts": {
     "noPriceData": "No price data for this symbol yet",
@@ -1144,7 +1144,9 @@
         "jp_equity": "Japan equities",
         "kr_equity": "Korea Equities",
         "ca_equity": "Canada Equities",
+        "taiwan_equity": "Taiwan Equities",
         "vietnam_equity": "Vietnam Equities",
+        "europe_equity": "European Equities",
         "ar_equity": "Argentina Equities",
         "br_equity": "Brazil Equities",
         "uk_equity": "UK Equities",
@@ -1198,6 +1200,20 @@
     "reasoningStrength": "Reasoning Effort",
     "unknownProvider": "Unknown provider",
     "unknownModel": "Unknown model",
+    "sessionModel": "Session model",
+    "inheritedModel": "Inherited",
+    "changeModel": "Change model",
+    "provider": "Provider",
+    "model": "Model",
+    "useInheritedModel": "Use inherited model",
+    "modelUpdated": "Session model updated",
+    "modelUpdateFailed": "Failed to update session model",
+    "compactContext": "Compact context",
+    "contextCompacted": "Context compacted",
+    "compactFailed": "Failed to compact context",
+    "forkFromHere": "Fork from here",
+    "sessionForked": "Session forked",
+    "forkFailed": "Failed to fork session",
     "connectionLostReconnect": "Connection lost, reconnecting…",
     "connectionRestored": "Connection restored",
     "agentWorking": "Getting to work…",
@@ -1217,6 +1233,8 @@
     "describeGoal": "Describe the research goal to attach to this session",
     "placeholder": "e.g. Test a simple moving-average strategy on 000001.SZ over 2024",
     "send": "Send message",
+    "answerPlaceholder": "Type an answer",
+    "toolResultImageAlt": "Tool result",
     "messageInputLabel": "Message to the agent",
     "inputHint": "Enter to send · Shift+Enter for a new line",
     "editGoalObjectiveLabel": "Edit research goal objective",
@@ -1283,7 +1301,10 @@
       "failed": "Failed",
       "steps": "{{count}} steps",
       "continue": "Continue",
-      "reattach": "Re-attach"
+      "reattach": "Re-attach",
+      "interrupted": "Interrupted — the server restarted before this turn finished",
+      "interruptedStep": "Interrupted before it finished",
+      "partial": "Cut off when the turn stopped"
     },
     "resumeConnector": "Resume connector",
     "resumeConnectorTitle": "Clear the kill switch and re-enable connector activity",
@@ -1291,6 +1312,20 @@
     "failedToResumeConnector": "Failed to resume connector.",
     "tokenUsage": {
       "live": "tokens"
+    },
+    "turnFailed": "Execution failed",
+    "notice": {
+      "compaction": "Earlier conversation summarized"
+    },
+    "queue": {
+      "placeholder": "Add a message — it joins after the current step",
+      "label": "Queued messages",
+      "queued": "Queued",
+      "delivering": "Joining the conversation…",
+      "discard": "Remove queued message",
+      "discardFailed": "This message is already joining the conversation",
+      "failed": "Could not queue the message",
+      "send": "Queue message"
     }
   },
   "runDetail": {
@@ -1484,7 +1519,9 @@
         "ar_equity": "Argentina equity",
         "br_equity": "Brazil equity",
         "uk_equity": "UK equity",
+        "taiwan_equity": "Taiwan Equities",
         "vietnam_equity": "Vietnam equity",
+        "europe_equity": "European Equities",
         "other": "Other"
       }
     },
@@ -1764,7 +1801,10 @@
       "entry_cost_return": "Entry cost / stock notional",
       "higher": "Higher",
       "lower": "Lower",
-      "equal": "Equal"
+      "equal": "Equal",
+      "scenarioBasis": "Both strategies use the completed request and one shared spot × IV grid. Delta is strategy minus base, descriptive only.",
+      "deltaGrid": "P&L delta",
+      "gridCapped": "Comparison grids use at most {{count}} spot points."
     }
   },
   "alphaZoo": {
@@ -1866,6 +1906,7 @@
     "universeOption": {
       "csi300": "CSI 300 (China A)",
       "sp500": "S&P 500 (US)",
+      "nifty100": "NIFTY 100 (India)",
       "btc-usdt": "BTC-USDT (Crypto)",
       "equity_cn": "China A-Shares",
       "equity_us": "US Equities",
@@ -1903,7 +1944,7 @@
     "selectAlphaForCompare": "Select {{id}} for compare",
     "failedToLoadAlpha": "Failed to load alpha",
     "failedToStartBench": "Failed to start bench",
-    "singleAssetHint": "{{message}} Try `sp500` or `csi300` for a meaningful cross-sectional IC.",
+    "singleAssetHint": "{{message}} Try `sp500`, `csi300`, or `nifty100` for a meaningful cross-sectional IC.",
     "benchStreamError": "Bench stream error",
     "job": "Job {{id}}…",
     "compareStreamError": "Compare stream error",
@@ -2132,6 +2173,7 @@
     "presets": {
       "investment_committee": "Investment Committee Review",
       "quant_strategy_desk": "Quant Strategy Desk",
+      "research": "Research",
       "value_investing_committee": "Value Investing Committee"
     }
   },
@@ -2545,7 +2587,7 @@
     "ready_tushare_ready": "Tushare is configured. CSI 300 also needs daily, adjustment-factor and historical constituent permissions.",
     "ready_tushare_token_missing": "CSI 300 needs a Tushare token and data permissions. Configure it in Settings or use S&P 500.",
     "ready_tushare_dependency_missing": "Install the Tushare dependency, or use S&P 500.",
-    "ready_single_asset": "BTC-USDT is one asset; cross-sectional IC needs a stock universe. Choose CSI 300 or S&P 500.",
+    "ready_single_asset": "BTC-USDT is one asset; cross-sectional IC needs a stock universe. Choose CSI 300, S&P 500, or NIFTY 100.",
     "stage_loading_data": "Loading universe and price history…",
     "stage_preparing_returns": "Preparing forward returns…",
     "stage_computing": "Computing factor scores…",
@@ -2784,6 +2826,8 @@
     "failed": "Failed",
     "report": "Research report",
     "download": "Download JSON",
+    "downloadOosCsv": "OOS CSV",
+    "downloadFoldsCsv": "Folds CSV",
     "scenario": "Scenario",
     "return": "Return",
     "drawdown": "Drawdown",

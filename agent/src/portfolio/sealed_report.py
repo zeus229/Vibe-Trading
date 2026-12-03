@@ -187,7 +187,9 @@ def successful_report_seal(result: dict, status: str, tool_trail: list[dict]) ->
 
 def prepare_registry(registry: ToolRegistry, result: dict) -> tuple[ToolRegistry, str]:
     focus, allowed = _FOCUS[result["payload"]["kind"]]
-    scoped = ToolRegistry()
+    scoped = ToolRegistry(policy=registry.policy)
+    # Operator deny hooks keep applying to the narrowed registry.
+    scoped.hooks = getattr(registry, "hooks", None)
     scoped.register(SealedFinancialFacts(result))
     if result["payload"]["documents"]:
         scoped.register(SealedPPIDocument(result))

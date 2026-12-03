@@ -23,7 +23,13 @@ import pandas as pd
 
 from backtest.loaders._symbol_utils import _is_etf_listed
 from backtest.loaders.additive_conversion import convert_additive_to_multiplicative
-from backtest.loaders.base import cached_loader_fetch, validate_date_range
+from backtest.loaders.base import (
+    RAW_CACHE_FIELDS,
+    cached_loader_fetch,
+    stamp_raw,
+    validate_date_range,
+    wants_raw,
+)
 from backtest.loaders.registry import register
 from backtest.loaders.acquisition import remaining_timeout, source_deadline
 
@@ -43,6 +49,8 @@ _RAW_BASE_URL = "https://web.ifzq.gtimg.cn/appstock/app/kline/kline"
 # clamp is honoured).  Multi-year windows therefore paginate BACKWARD: see
 # `_fetch_one`.
 _PAGE_SIZE = 500
+# Earlier cached windows may contain only the newest page for non-ISO bounds.
+_CACHE_REVISION = "iso-pagination-v1"
 # 12 pages * 500 bars = 6000 bars ≈ 24 trading years; a hard cap also guards
 # against pathological loop behavior if the API ever stops advancing.
 _MAX_PAGES = 12
@@ -70,6 +78,8 @@ class DataLoader:
     # reports single shares. Empirically verified 2026-08-11 against
     # 600519.SH (55,128 lots) and 00700.HK (31,100,240 shares).
     volume_units = {"a_share": "lots", "hk_equity": "shares"}
+    # ``fetch(..., adjustment="raw")`` serves the kline/kline "day" series.
+    raw_markets = frozenset({"a_share"})
     requires_auth = False
 
     def is_available(self) -> bool:
@@ -87,9 +97,29 @@ class DataLoader:
         *,
         interval: str = "1D",
         fields: Optional[List[str]] = None,
+        adjustment: Optional[str] = None,
     ) -> Dict[str, pd.DataFrame]:
+        """Fetch daily bars, forward-adjusted by default.
+
+        Args:
+            codes: A-share (``600519.SH``) or HK (``00700.HK``) symbols.
+            start_date: Inclusive ``YYYY-MM-DD`` start.
+            end_date: Inclusive ``YYYY-MM-DD`` end.
+            interval: Daily only; any other interval returns ``{}``.
+            fields: Ignored.
+            adjustment: ``"raw"`` serves the unadjusted kline/kline series for
+                A-shares (stamped ``raw``) and refuses any other symbol;
+                ``None`` keeps the qfq series and its #1541 conversion.
+
+        Returns:
+            Mapping symbol -> OHLCV DataFrame.
+
+        Raises:
+            ValueError: Malformed dates or an unsupported ``adjustment``.
+        """
         validate_date_range(start_date, end_date)
         del fields
+        raw = wants_raw(adjustment)
 
         if interval.strip().lower() not in {"1d", "d", "day", "daily"}:
             logger.warning(
@@ -105,7 +135,27 @@ class DataLoader:
             if until is not None and time.monotonic() >= until:
                 self.fetch_errors[code] = "request_deadline"
                 continue
+            if raw and not _is_a_share(code):
+                self.fetch_errors[code] = "adjustment_unsupported"
+                continue
             try:
+                if raw:
+                    # The same entry the #1541 companion below reads and writes.
+                    unadjusted = stamp_raw(cached_loader_fetch(
+                        source=self.name,
+                        symbol=code,
+                        timeframe=interval,
+                        start_date=start_date,
+                        end_date=end_date,
+                        fields=list(RAW_CACHE_FIELDS),
+                        source_revision=_CACHE_REVISION,
+                        fetch=lambda code=code: self._fetch_one(
+                            code, start_date, end_date, forward_adjusted=False
+                        ),
+                    ))
+                    if unadjusted is not None:
+                        result[code] = unadjusted
+                    continue
                 df = cached_loader_fetch(
                     source=self.name,
                     symbol=code,
@@ -113,6 +163,7 @@ class DataLoader:
                     start_date=start_date,
                     end_date=end_date,
                     fields=None,
+                    source_revision=_CACHE_REVISION,
                     fetch=lambda code=code: self._fetch_one(code, start_date, end_date),
                 )
                 if df is not None and not df.empty and _is_a_share(code) and not _is_etf_listed(code):
@@ -128,6 +179,7 @@ class DataLoader:
                             start_date=start_date,
                             end_date=end_date,
                             fields=["raw"],
+                            source_revision=_CACHE_REVISION,
                             fetch=lambda code=code: self._fetch_one(
                                 code, start_date, end_date, forward_adjusted=False
                             ),
@@ -258,6 +310,14 @@ class DataLoader:
         A window this loader cannot serve in full raises instead of returning a
         quietly short series, matching the other bounded-window loaders.
         """
+        # Normalize the window bounds to zero-padded ISO before any URL build or
+        # cursor comparison. A caller may pass a pandas-parseable but non-ISO
+        # date (e.g. "2023-1-5"); the pagination stop test compares the cursor
+        # as a string, and a lexicographic "<" against "2023-1-5" would decide a
+        # "2023-05-11" cursor had already reached the window start, silently
+        # truncating the series to its most recent page.
+        start_date = pd.Timestamp(start_date).strftime("%Y-%m-%d")
+        end_date = pd.Timestamp(end_date).strftime("%Y-%m-%d")
         chunks: List[pd.DataFrame] = []
         cursor_end = end_date
         seen_ends: set[str] = set()

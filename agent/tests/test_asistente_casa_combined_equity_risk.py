@@ -14,7 +14,7 @@ import pandas as pd
 import pytest
 
 from backtest.risk_xray import compute_risk_xray
-from src.agent.instrument_identity import IdentityLedger
+from src.product.identity.ledger import IdentityLedger
 from src.tools import asistente_casa_portfolio_risk_tool as risk_module
 from src.tools.asistente_casa_portfolio_risk_tool import AsistenteCasaPortfolioRiskXrayTool
 

@@ -1,7 +1,7 @@
 ---
 name: data-routing
 category: data-source
-description: Map research needs to gateway-backed tools. The runtime gateway owns source routing, bounded acquisition and caching; preserve credentials and source provenance.
+description: Choose a gateway-backed data tool when the required coverage, authentication or routing is unknown. The runtime gateway owns source routing, bounded acquisition and caching; preserve credentials and source provenance. Reuse supplied data and known tool contracts; loading this router is not a prerequisite for every research task.
 ---
 # Data Routing (Router)
 
@@ -84,6 +84,14 @@ Japanese backtest execution rules are not implemented. An unknown public venue
 returns `unsupported_market`, never an A-share fallback. Resolve the symbol or
 report the unsupported coverage instead of changing transports.
 
+European listings in Yahoo's suffix form (`SAP.DE` Xetra, `MC.PA` Euronext
+Paris, `ASML.AS` Euronext Amsterdam, `ENI.MI` Borsa Italiana, `NESN.SW` SIX,
+`PKO.WA` Warsaw), UCITS ETFs included, route as `europe_equity` through Yahoo
+then yfinance. Each venue's declared currency is required: EUR for
+.DE/.PA/.AS/.MI, CHF for .SW, PLN for .WA; a line quoted in another currency is
+refused. This is data coverage; European backtest execution rules are not
+implemented.
+
 ## Source Overview
 
 Every name here is a registered OHLCV/backtest source in `VALID_SOURCES`.
@@ -94,7 +102,7 @@ per-source skill.
 |--------|---------|----------------|---------|-------|
 | tushare | A-shares, funds, futures, macro | Yes (`TUSHARE_TOKEN`) | China network | tushare |
 | akshare | A-shares, US, HK, futures, macro, forex | No | Unrestricted | akshare |
-| yfinance | US, HK, Japan (.T), Canada (TSX/TSXV) stocks, ETFs | No | Needs Yahoo access | yfinance |
+| yfinance | US, HK, Japan (.T), Canada (TSX/TSXV), Europe (.DE/.PA/.AS/.MI/.SW/.WA) stocks, ETFs | No | Needs Yahoo access | yfinance |
 | okx | Crypto (OKX exchange) | No | Needs okx.com access | okx-market |
 | nobitex | Crypto, IRT/Toman-quoted pairs (BTC-IRT, USDT-IRT — Iran market premium) | No | Needs apiv2.nobitex.ir access | data-routing (explicit `*IRT` routing only) |
 | wallex | Crypto, TMN/Toman-quoted pairs (USDT-TMN, BTC-TMN — Iran market premium) | No | Needs api.wallex.ir access | data-routing (explicit `*TMN` routing only; truly serves 1m/1h/1d) |
@@ -104,11 +112,10 @@ per-source skill.
 | mootdx | A-shares (retired 2026-10: TDX servers stopped answering the client protocol; explicit `source="mootdx"` only) | No | China network | data-routing |
 | futu | A/HK/US via OpenD gateway | Yes (OpenD running) | Local gateway | data-routing (runner-internal) |
 | mt5 | Forex & metals (your broker's MT5 feed) | Yes (running, logged-in MT5 terminal; optional `~/.vibe-trading/mt5.json`) | Local terminal (Windows) | data-routing (runner-internal) |
-| tickerall | Forex & metals (same broker MT5 feed, hosted) | Yes (`TICKERALL_API_KEY` + `TICKERALL_ACCOUNT_ID`; read-only) | Hosted API (any OS, no terminal) | data-routing (runner-internal; **explicit `source=tickerall` only**) |
 | local | User CSV/parquet on disk | No | Offline | data-routing (runner-internal) |
 | eastmoney | A-shares, HK, US equities | No (IP-throttled) | Unrestricted | data-routing |
 | sina | US equities (daily OHLCV) | No (IP-throttled) | Unrestricted | data-routing |
-| stooq | US equities (daily OHLCV) | No | Unrestricted | data-routing |
+| stooq | US equities (retired 2026-11: stooq.com serves scripted clients a JavaScript bot challenge instead of CSV; explicit `source="stooq"` only) | No | Blocked for scripted clients | data-routing |
 | yahoo | US, HK, Canada (TSX/TSXV) equities | No (IP-throttled) | Needs Yahoo access | data-routing |
 | finnhub | US equities | Yes (`FINNHUB_API_KEY`) | Unrestricted | data-routing |
 | alphavantage | US equities | Yes (`ALPHAVANTAGE_API_KEY`) | Unrestricted | data-routing |
@@ -206,22 +213,28 @@ main and could retry a source the gateway has already cooled down.
 
 ## Data Verification Discipline
 
-When a number will drive a conclusion (valuation, screening, report), do not trust a
-single source. Cross-check it:
+Reuse supplied or inherited evidence with its source, date, units and limitations.
+A task restricted to a specified source or snapshot does not authorize another
+retrieval. State that independent source verification was not performed; a sourced
+observation is not an estimate merely because it has one source.
 
-- **Verify material figures across ≥2 independent sources** before citing them.
-  Prioritize original disclosures (company annual/quarterly reports, exchange filings)
-  over third-party aggregators.
-- **Flag any deviation >1%** between sources as a ⚠️ caliber mismatch — usually a
-  definition difference (GAAP vs Non-GAAP, consolidated vs parent-only, currency,
-  TTM vs annual). Do not silently pick one; state both and which you adopt.
-- **Use the `financial_rigor` tool's `cross_validate` command** to do this exactly:
-  pass `{source: value, ...}` and it returns the median consensus + per-source
-  deviation + an `all_consistent` flag at a configurable tolerance (default 2%).
-- **Mark unverified numbers** as "single-source" or "estimate" — never present an
+- Cross-check a material figure when the task requires independent verification
+  or a concrete discrepancy affects the conclusion and another source is allowed.
+  Prefer original disclosures over aggregators. Re-reading or copying the same
+  source is not independent corroboration.
+- Compare definitions before values: period, currency, consolidated versus parent,
+  and reported versus adjusted figures. Preserve unresolved differences and state
+  which basis the analysis uses; do not silently pick one.
+- For an authorized numerical cross-check, the `financial_rigor` tool's
+  `cross_validate` command accepts `{source: value, ...}` and a configurable tolerance (default 2%). Report
+  that actual tolerance and the deviations; agreement alone does not prove accuracy.
+- **Label a material figure that rests on a single source as "single-source"**
+  when you present it, and an estimate as "estimate" — never present an
   uncorroborated figure as established fact.
-
-This discipline is what separates analysis from aggregation.
+- Keep collection within its assigned scope. Hand off observations and unresolved
+  gaps; do not turn data verification into downstream metric calculation or a new
+  research report. A missing calendar or definition remains unknown, not a reason
+  to manufacture a defect from memory or run unrelated sensitivity analyses.
 
 ### Gildata research and OTC funds
 

@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 from types import SimpleNamespace
 
+from src.product.tool_policy import ToolPolicy
+from src.config.accessor import get_env_config
 from src.agent.tools import ToolRegistry
 from src.config.schema import AgentConfig, MCPServerConfig
 from src.session.models import AuthMethod, Principal, Session
@@ -119,7 +121,7 @@ def test_discovery_preserves_reads_and_denies_macro_direct_call_for_scheduled(mo
     wrappers = build_mcp_tool_wrappers(
         "asistente_casa", scheduled.mcp_servers["asistente_casa"]
     )
-    registry = ToolRegistry()
+    registry = ToolRegistry(policy=ToolPolicy.from_config(get_env_config()))
     for wrapper in wrappers:
         registry.register(wrapper)
 

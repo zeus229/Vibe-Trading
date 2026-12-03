@@ -15,7 +15,7 @@
     "shannon": "Diagnosis portofolio (Shannon)"
   },
   "app": {
-    "version": "v0.1.19"
+    "version": "v0.1.20"
   },
   "charts": {
     "noPriceData": "Belum ada data harga untuk simbol ini",
@@ -1144,7 +1144,9 @@
         "jp_equity": "Saham Jepang",
         "kr_equity": "Saham Korea",
         "ca_equity": "Saham Kanada",
+        "taiwan_equity": "Saham Taiwan",
         "vietnam_equity": "Saham Vietnam",
+        "europe_equity": "Saham Eropa",
         "ar_equity": "Saham Argentina",
         "br_equity": "Saham Brasil",
         "uk_equity": "Saham Inggris",
@@ -1198,6 +1200,20 @@
     "reasoningStrength": "Tingkat Reasoning",
     "unknownProvider": "Provider tidak diketahui",
     "unknownModel": "Model tidak diketahui",
+    "sessionModel": "Session model",
+    "inheritedModel": "Inherited",
+    "changeModel": "Change model",
+    "provider": "Provider",
+    "model": "Model",
+    "useInheritedModel": "Use inherited model",
+    "modelUpdated": "Session model updated",
+    "modelUpdateFailed": "Failed to update session model",
+    "compactContext": "Compact context",
+    "contextCompacted": "Context compacted",
+    "compactFailed": "Failed to compact context",
+    "forkFromHere": "Fork from here",
+    "sessionForked": "Session forked",
+    "forkFailed": "Failed to fork session",
     "connectionLostReconnect": "Koneksi terputus, menghubungkan kembali…",
     "connectionRestored": "Koneksi pulih",
     "agentWorking": "Mulai bekerja…",
@@ -1217,6 +1233,8 @@
     "describeGoal": "Jelaskan tujuan riset yang ingin dikaitkan dengan sesi ini",
     "placeholder": "mis. Uji strategi moving average sederhana pada 000001.SZ selama 2024",
     "send": "Kirim pesan",
+    "answerPlaceholder": "Ketik jawaban",
+    "toolResultImageAlt": "Hasil alat",
     "messageInputLabel": "Pesan untuk Agent",
     "inputHint": "Enter untuk mengirim · Shift+Enter untuk baris baru",
     "editGoalObjectiveLabel": "Edit objektif tujuan riset",
@@ -1283,7 +1301,10 @@
       "failed": "Gagal",
       "steps": "{{count}} langkah",
       "continue": "Lanjutkan",
-      "reattach": "Lampirkan kembali"
+      "reattach": "Lampirkan kembali",
+      "interrupted": "Terputus — server dimulai ulang sebelum giliran ini selesai",
+      "interruptedStep": "Terputus sebelum selesai",
+      "partial": "Terpotong saat giliran dihentikan"
     },
     "resumeConnector": "Lanjutkan connector",
     "resumeConnectorTitle": "Nonaktifkan penghentian darurat dan aktifkan kembali aktivitas connector",
@@ -1291,6 +1312,20 @@
     "failedToResumeConnector": "Gagal melanjutkan connector.",
     "tokenUsage": {
       "live": "token"
+    },
+    "turnFailed": "Eksekusi gagal",
+    "notice": {
+      "compaction": "Percakapan sebelumnya telah diringkas"
+    },
+    "queue": {
+      "placeholder": "Tambahkan pesan — akan bergabung setelah langkah saat ini",
+      "label": "Pesan dalam antrean",
+      "queued": "Dalam antrean",
+      "delivering": "Bergabung ke percakapan…",
+      "discard": "Hapus pesan dalam antrean",
+      "discardFailed": "Pesan ini sudah bergabung ke percakapan",
+      "failed": "Tidak dapat mengantrekan pesan",
+      "send": "Antrekan pesan"
     }
   },
   "runDetail": {
@@ -1484,7 +1519,9 @@
         "ar_equity": "Saham Argentina",
         "br_equity": "Saham Brasil",
         "uk_equity": "Saham Inggris",
+        "taiwan_equity": "Saham Taiwan",
         "vietnam_equity": "Saham Vietnam",
+        "europe_equity": "Saham Eropa",
         "other": "Lainnya"
       }
     },
@@ -1764,7 +1801,10 @@
       "entry_cost_return": "Biaya masuk / nosional saham",
       "higher": "Lebih tinggi",
       "lower": "Lebih rendah",
-      "equal": "Sama"
+      "equal": "Sama",
+      "scenarioBasis": "Kedua strategi memakai permintaan yang selesai dan grid harga × volatilitas yang sama. Delta adalah strategi dikurangi dasar, hanya deskriptif.",
+      "deltaGrid": "Selisih P&L",
+      "gridCapped": "Grid perbandingan memakai paling banyak {{count}} titik harga."
     }
   },
   "alphaZoo": {
@@ -1866,6 +1906,7 @@
     "universeOption": {
       "csi300": "CSI 300 (China A)",
       "sp500": "S&P 500 (AS)",
+      "nifty100": "NIFTY 100 (India)",
       "btc-usdt": "BTC-USDT (Crypto)",
       "equity_cn": "A-Share China",
       "equity_us": "Saham AS",
@@ -1903,7 +1944,7 @@
     "selectAlphaForCompare": "Pilih {{id}} untuk dibandingkan",
     "failedToLoadAlpha": "Gagal memuat alpha",
     "failedToStartBench": "Gagal memulai bench",
-    "singleAssetHint": "{{message}} Coba `sp500` atau `csi300` untuk IC cross-sectional yang bermakna.",
+    "singleAssetHint": "{{message}} Coba `sp500`, `csi300`, atau `nifty100` untuk IC cross-sectional yang bermakna.",
     "benchStreamError": "Error stream bench",
     "job": "Job {{id}}…",
     "compareStreamError": "Error stream perbandingan",
@@ -2132,6 +2173,7 @@
     "presets": {
       "investment_committee": "Tinjauan Komite Investasi",
       "quant_strategy_desk": "Desk Strategi Quant",
+      "research": "Riset",
       "value_investing_committee": "Komite Value Investing"
     }
   },
@@ -2545,7 +2587,7 @@
     "ready_tushare_ready": "Tushare dikonfigurasi. CSI 300 juga memerlukan izin harga harian, penyesuaian, dan anggota indeks historis.",
     "ready_tushare_token_missing": "CSI 300 memerlukan token Tushare dan izin data. Atur di Pengaturan atau pilih S&P 500.",
     "ready_tushare_dependency_missing": "Instal Tushare atau pilih S&P 500.",
-    "ready_single_asset": "BTC-USDT hanya satu aset; IC lintas aset memerlukan semesta saham. Pilih CSI 300 atau S&P 500.",
+    "ready_single_asset": "BTC-USDT hanya satu aset; IC lintas aset memerlukan semesta saham. Pilih CSI 300, S&P 500, atau NIFTY 100.",
     "stage_loading_data": "Memuat semesta dan riwayat harga…",
     "stage_preparing_returns": "Menyiapkan imbal hasil mendatang…",
     "stage_computing": "Menghitung skor faktor…",
@@ -2784,6 +2826,8 @@
     "failed": "Gagal",
     "report": "Laporan riset",
     "download": "Unduh JSON",
+    "downloadOosCsv": "CSV ekuitas di luar sampel",
+    "downloadFoldsCsv": "CSV audit fold",
     "scenario": "Skenario",
     "return": "Imbal hasil",
     "drawdown": "Penurunan",

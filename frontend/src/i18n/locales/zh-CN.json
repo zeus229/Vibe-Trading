@@ -15,7 +15,7 @@
     "shannon": "持仓诊断（香农）"
   },
   "app": {
-    "version": "v0.1.19"
+    "version": "v0.1.20"
   },
   "navigation": {
     "menu": "浏览功能",
@@ -1138,7 +1138,9 @@
         "jp_equity": "日本股票",
         "kr_equity": "韩国股票",
         "ca_equity": "加拿大股票",
+        "taiwan_equity": "台湾股票",
         "vietnam_equity": "越南股票",
+        "europe_equity": "欧洲股票",
         "ar_equity": "阿根廷股票",
         "br_equity": "巴西股票",
         "uk_equity": "英国股票",
@@ -1192,6 +1194,20 @@
     "reasoningStrength": "推理强度",
     "unknownProvider": "未知提供商",
     "unknownModel": "未知模型",
+    "sessionModel": "会话模型",
+    "inheritedModel": "继承配置",
+    "changeModel": "切换模型",
+    "provider": "提供商",
+    "model": "模型",
+    "useInheritedModel": "使用继承模型",
+    "modelUpdated": "会话模型已更新",
+    "modelUpdateFailed": "会话模型更新失败",
+    "compactContext": "压缩上下文",
+    "contextCompacted": "上下文已压缩",
+    "compactFailed": "上下文压缩失败",
+    "forkFromHere": "从此处分叉",
+    "sessionForked": "会话已分叉",
+    "forkFailed": "会话分叉失败",
     "connectionLostReconnect": "连接已断开，正在重连…",
     "connectionRestored": "连接已恢复",
     "agentWorking": "开始动手了…",
@@ -1211,6 +1227,8 @@
     "describeGoal": "描述要附加到此会话的研究目标",
     "placeholder": "例如：为 000001.SZ 创建双均线交叉策略，回测 2024 年",
     "send": "发送",
+    "answerPlaceholder": "输入回答",
+    "toolResultImageAlt": "工具结果",
     "messageInputLabel": "发送给智能体的消息",
     "inputHint": "Enter 送出 · Shift+Enter 换行",
     "editGoalObjectiveLabel": "编辑研究目标内容",
@@ -1277,7 +1295,10 @@
       "failed": "失败",
       "steps": "{{count}} 个步骤",
       "continue": "继续",
-      "reattach": "重新连接"
+      "reattach": "重新连接",
+      "interrupted": "已中断——服务在本轮完成前重启",
+      "interruptedStep": "未执行完即中断",
+      "partial": "本轮停止时被截断"
     },
     "resumeConnector": "恢复连接器",
     "resumeConnectorTitle": "清除熔断开关并恢复连接器活动",
@@ -1285,6 +1306,20 @@
     "failedToResumeConnector": "恢复连接器失败。",
     "tokenUsage": {
       "live": "Token"
+    },
+    "turnFailed": "执行失败",
+    "notice": {
+      "compaction": "更早的对话已压缩为摘要"
+    },
+    "queue": {
+      "placeholder": "补充一条消息——当前步骤结束后加入",
+      "label": "排队中的消息",
+      "queued": "排队中",
+      "delivering": "正在加入对话…",
+      "discard": "移除排队消息",
+      "discardFailed": "这条消息已经在加入对话",
+      "failed": "无法排队这条消息",
+      "send": "排队发送"
     }
   },
   "runDetail": {
@@ -1478,7 +1513,9 @@
         "ar_equity": "阿根廷股",
         "br_equity": "巴西股",
         "uk_equity": "英股",
+        "taiwan_equity": "台湾股票",
         "vietnam_equity": "越股",
+        "europe_equity": "欧洲股票",
         "other": "其他"
       }
     },
@@ -1758,7 +1795,10 @@
       "entry_cost_return": "入场成本／股票名义本金",
       "higher": "高于",
       "lower": "低于",
-      "equal": "相等"
+      "equal": "相等",
+      "scenarioBasis": "两个方案使用同一份已完成请求和统一的标的价 × 波动率网格。差值为备选方案减基准方案，仅作描述，不构成推荐。",
+      "deltaGrid": "盈亏差值",
+      "gridCapped": "比较网格最多使用 {{count}} 个标的价点。"
     }
   },
   "alphaZoo": {
@@ -1860,6 +1900,7 @@
     "universeOption": {
       "csi300": "沪深 300（A 股）",
       "sp500": "标普 500（美股）",
+      "nifty100": "NIFTY 100（印度）",
       "btc-usdt": "BTC-USDT（加密货币）",
       "equity_cn": "A 股",
       "equity_us": "美股",
@@ -1897,7 +1938,7 @@
     "selectAlphaForCompare": "选择 {{id}} 用于对比",
     "failedToLoadAlpha": "加载 Alpha 失败",
     "failedToStartBench": "启动基准测试失败",
-    "singleAssetHint": "{{message}} 请尝试使用 `sp500` 或 `csi300`，以获得有意义的横截面 IC。",
+    "singleAssetHint": "{{message}} 请尝试使用 `sp500`、`csi300` 或 `nifty100`，以获得有意义的横截面 IC。",
     "benchStreamError": "基准测试数据流错误",
     "job": "任务 {{id}}…",
     "compareStreamError": "对比数据流错误",
@@ -2132,6 +2173,7 @@
     "presets": {
       "investment_committee": "投资委员会评审",
       "quant_strategy_desk": "量化策略工作台",
+      "research": "研究",
       "value_investing_committee": "价值投资委员会"
     }
   },
@@ -2545,7 +2587,7 @@
     "ready_tushare_ready": "已配置 Tushare；沪深 300 还需要日线、复权因子及历史成分股权限。",
     "ready_tushare_token_missing": "沪深 300 需要 Tushare token 和数据权限。请在设置中配置，或选择标普 500。",
     "ready_tushare_dependency_missing": "请安装 Tushare 依赖，或选择标普 500。",
-    "ready_single_asset": "BTC-USDT 只有一个标的，横截面 IC 需要股票池。请选择沪深 300 或标普 500。",
+    "ready_single_asset": "BTC-USDT 只有一个标的，横截面 IC 需要股票池。请选择沪深 300、标普 500 或 NIFTY 100。",
     "stage_loading_data": "加载股票池和历史行情…",
     "stage_preparing_returns": "准备未来收益率…",
     "stage_computing": "计算因子得分…",
@@ -2784,6 +2826,8 @@
     "failed": "失败",
     "report": "研究报告",
     "download": "下载 JSON",
+    "downloadOosCsv": "样本外权益 CSV",
+    "downloadFoldsCsv": "折次审计 CSV",
     "scenario": "情景",
     "return": "收益率",
     "drawdown": "回撤",
