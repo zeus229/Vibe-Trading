@@ -194,9 +194,10 @@ class SessionAgentFactory:
                 registry._tools.pop("calculate_ppi_indicators", None)
             briefing = ""
             if sealed is not None:
-                from src.portfolio.sealed_report import prepare_registry
+                from src.portfolio.sealed_report import SealedPageVisibility, prepare_registry
 
                 registry, briefing = prepare_registry(registry, sealed)
+                llm = SealedPageVisibility(llm)
 
             hook_manager = getattr(registry, "hooks", None)
 
@@ -266,10 +267,12 @@ class SessionAgentFactory:
 
                 # Attest from the durable turn, never from model text.
                 trail = [
-                    {"tool": item.get("name"), "status": item.get("status")}
+                    {"tool": item.get("name"), "status": item.get("status"), "content": item.get("content")}
                     for item in runtime.thread.turn_items(attempt_id) if item.type == "tool_result"
                 ]
-                result["sealed_financial_report"] = successful_report_seal(sealed, result.get("status"), trail)
+                result["sealed_financial_report"] = successful_report_seal(
+                    sealed, result.get("status"), trail, provider_pages=llm.pages,
+                )
 
             if result.get("run_dir"):
                 metrics = load_metrics(Path(result["run_dir"]))
