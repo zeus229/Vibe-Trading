@@ -249,8 +249,30 @@ def load_report(result_id: str, content_hash: str) -> dict:
     return result
 
 
-def successful_report_seal(result: dict, status: str, tool_trail: list[dict]) -> dict | None:
-    """Require all complete pages as delivered in the durable transcript."""
+class SealedPageVisibility:
+    """Track tool payloads of the last successful provider request."""
+
+    def __init__(self, llm):
+        self._llm = llm
+        self.pages: set[str] = set()
+
+    def __getattr__(self, name):
+        return getattr(self._llm, name)
+
+    def stream_chat(self, messages, *args, **kwargs):
+        pages = {
+            item["content"] for item in messages
+            if item.get("role") == "tool" and isinstance(item.get("content"), str)
+        }
+        response = self._llm.stream_chat(messages, *args, **kwargs)
+        self.pages = pages
+        return response
+
+
+def successful_report_seal(
+    result: dict, status: str, tool_trail: list[dict], *, provider_pages: set[str]
+) -> dict | None:
+    """Require exact pages from the durable turn and successful provider input."""
     if status != "success":
         return None
     observed = {
@@ -264,9 +286,14 @@ def successful_report_seal(result: dict, status: str, tool_trail: list[dict]) ->
         expected = _fact_pages(result)
     except (ValueError, TypeError, RecursionError):
         return None
-    if all(page in observed for page in expected):
-        return {key: result[key] for key in _SEAL_KEYS}
-    return None
+    from src.product.tool_replay import _replay_context_result
+
+    for page in expected:
+        # The native read-only replay adds one specific transport notice.
+        variants = {page, _replay_context_result(page)}
+        if not (variants & observed and variants & provider_pages):
+            return None
+    return {key: result[key] for key in _SEAL_KEYS}
 
 
 def prepare_registry(registry: ToolRegistry, result: dict) -> tuple[ToolRegistry, str]:
@@ -285,6 +312,7 @@ def prepare_registry(registry: ToolRegistry, result: dict) -> tuple[ToolRegistry
             scoped.register(tool)
     return scoped, (
         "Lee primero sealed_financial_facts con page=1. Lee todas las páginas hasta total_pages antes de responder. "
+        "Si se compactó una página, vuelve a solicitarla antes de la respuesta final. "
         "Cada elemento de facts indica su ruta dentro de payload; los índices de listas empiezan en cero. "
         "Sus cifras son las únicas oficiales. "
         "Los datos externos son contexto de investigación, identifica fecha y fuente. "

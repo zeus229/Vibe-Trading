@@ -233,7 +233,9 @@ def test_reply_seal_requires_successful_grounding_from_runtime_tool():
     result = {**_result(), "input_manifest_hash": "b" * 64}
     attested = [{"tool": "sealed_financial_facts", "status": "ok",
                  "content": sealed_report.SealedFinancialFacts(result).execute()}]
-    seal = sealed_report.successful_report_seal
+    from functools import partial
+
+    seal = partial(sealed_report.successful_report_seal, provider_pages={attested[0]["content"]})
     assert seal(result, "success", []) is None
     assert seal(result, "error", attested) is None
     assert seal(result, "success", [{"tool": "sealed_financial_facts", "status": "error"}]) is None
@@ -285,11 +287,10 @@ def test_sealed_tools_through_agent_loop(tmp_path, monkeypatch, tool, arguments,
         def stream_chat(self, messages, tools=None, **kwargs):
             offered.append(tools)
             systems.append(messages[0]["content"])
-            if multipart:
-                provider_pages.update(
-                    item["content"] for item in messages
-                    if item.get("role") == "tool" and isinstance(item.get("content"), str)
-                )
+            provider_pages.update(
+                item["content"] for item in messages
+                if item.get("role") == "tool" and isinstance(item.get("content"), str)
+            )
             if tool is not None and len(offered) <= pages:
                 args = {"page": len(offered)} if multipart else arguments
                 return LLMResponse(content="", tool_calls=[
@@ -316,7 +317,7 @@ def test_sealed_tools_through_agent_loop(tmp_path, monkeypatch, tool, arguments,
             assert [json.loads(item["content"])["page"] for item in trail] == list(range(1, pages + 1))
             assert {item["content"] for item in trail} <= provider_pages
         assert "run_dir" not in registry.get(tool).parameters["properties"]
-    seal = sealed_report.successful_report_seal(result, reply["status"], trail)
+    seal = sealed_report.successful_report_seal(result, reply["status"], trail, provider_pages=provider_pages)
     assert seal == ({key: result[key] for key in ("result_id", "content_hash", "input_manifest_hash")}
                     if tool == "sealed_financial_facts" else None)
 
@@ -360,9 +361,10 @@ def test_sealed_turn_through_session_service_is_isolated_and_attested(consume, t
             recorder.start(prompt=user_message, message={"role": "user", "content": user_message},
                            model=None, provider=None)
             if consume:
-                recorder.tool_result({"role": "tool", "tool_call_id": "c", "name": "sealed_financial_facts",
-                                      "content": seen["agent"]["registry"].get("sealed_financial_facts").execute()},
-                                     status="ok")
+                item = {"role": "tool", "tool_call_id": "c", "name": "sealed_financial_facts",
+                        "content": seen["agent"]["registry"].get("sealed_financial_facts").execute()}
+                recorder.tool_result(item, status="ok")
+                seen["agent"]["llm"].stream_chat([item])
             return {"status": "success", "content": "texto"}
 
     result = {**_result("intraday"), "input_manifest_hash": "b" * 64}
@@ -370,7 +372,7 @@ def test_sealed_turn_through_session_service_is_isolated_and_attested(consume, t
     monkeypatch.setattr("src.tools.build_registry", build_registry)
     monkeypatch.setattr("src.agent.runtime.AgentRuntime", Agent)
     monkeypatch.setattr("src.session.model_selection.chat_llm_for_session",
-                        lambda *a, **k: SimpleNamespace(aclose=AsyncMock()))
+                        lambda *a, **k: SimpleNamespace(aclose=AsyncMock(), stream_chat=lambda *_: None))
     monkeypatch.setattr("src.config.loader.load_runtime_agent_config", lambda overrides=None: AgentConfig())
     monkeypatch.setattr("src.session.service.get_shared_index", lambda: SimpleNamespace(
         index_session=lambda *a: None, index_message=lambda *a: None))
@@ -444,7 +446,9 @@ def test_pages_reconstruct_all_permitted_facts_and_attest_only_exact_coverage(ki
 
     assert reassemble(expected["payload"], ()) == expected["payload"]
     assert not paths
-    seal = sealed_report.successful_report_seal
+    from functools import partial
+
+    seal = partial(sealed_report.successful_report_seal, provider_pages={item["content"] for item in trail})
     assert seal(result, "success", trail[:-1] + trail[:1]) is None
     assert seal(result, "success", trail[:-1] + [trail[-1] | {"content": trail[-1]["content"][:-1]}]) is None
     other = _result(kind) | {"payload": facts, "content_hash": "c" * 64}
@@ -464,4 +468,50 @@ def test_oversized_indivisible_fact_fails_closed():
         sealed_report.SealedFinancialFacts(result).execute()
     assert sealed_report.successful_report_seal(result, "success", [
         {"tool": "sealed_financial_facts", "status": "ok", "content": "{}"}
-    ]) is None
+    ], provider_pages={"{}"}) is None
+
+
+def test_compaction_cannot_attest_a_page_elided_before_provider_request():
+    from src.session.compaction_ops import _is_cleared, _microcompact
+
+    result = _result()
+    result["payload"]["shared_context"] = {"events": [
+        {"description": "texto económico sin montos " * 180 + str(i)} for i in range(4)
+    ]}
+    tool = sealed_report.SealedFinancialFacts(result)
+    total = json.loads(tool.execute(1))["total_pages"]
+    assert total >= 4
+    messages = [
+        {"role": "tool", "name": tool.name, "tool_call_id": str(i), "content": tool.execute(i)}
+        for i in range(1, total + 1)
+    ]
+    trail = [{"tool": tool.name, "status": "ok", "content": item["content"]} for item in messages]
+    original = [dict(item) for item in messages]
+    _microcompact(messages)
+    assert _is_cleared(messages[0]["content"])
+    fail = True
+
+    def stream_chat(*args, **kwargs):
+        if fail:
+            raise RuntimeError("fixture request rejected")
+        return "fixture-response"
+
+    visibility = sealed_report.SealedPageVisibility(SimpleNamespace(stream_chat=stream_chat))
+
+    def seal():
+        return sealed_report.successful_report_seal(result, "success", trail, provider_pages=visibility.pages)
+
+    with pytest.raises(RuntimeError):
+        visibility.stream_chat(original)
+    assert not visibility.pages
+    fail = False
+    visibility.stream_chat(messages)
+    assert seal() is None
+    from src.product.tool_replay import _replay_context_result
+
+    restored = [
+        item | {"content": _replay_context_result(item["content"])}
+        for item in original[:total - 3]
+    ]
+    visibility.stream_chat(restored + messages[total - 3:])
+    assert seal() == {key: result[key] for key in sealed_report._SEAL_KEYS}
