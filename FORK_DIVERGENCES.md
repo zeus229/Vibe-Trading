@@ -1,6 +1,16 @@
 # Fork divergences from HKUDS/Vibe-Trading
 
-Last deployed upstream sync: 2026-12-03, upstream v0.1.20 `7ee39fc034287a390dc6e5da4b6095f779660f2b`, fork PR #103, deployed main `a41d8b75b53b8b339aa24fa94919484039900e96`. Older entries below are historical, not current deployment or pending-work instructions.
+Last deployed upstream sync: 2026-12-03, upstream v0.1.20 `7ee39fc034287a390dc6e5da4b6095f779660f2b`, fork PR #103, original deployment `a41d8b75b53b8b339aa24fa94919484039900e96` (now rollback; see current production below). Older entries below are historical, not current deployment or pending-work instructions.
+
+## Current production and administrative closure (2026-12-09)
+
+Upstream baseline remains v0.1.20 (`7ee39fc034287a390dc6e5da4b6095f779660f2b`). The original sync PR #103 deployed `a41d8b75` on 03/12; this is now the rollback, not the active release. On 09/12 at 00:45 ART, the separate sealed-report task deployed [PR #104](https://github.com/zeus229/Vibe-Trading/pull/104), `5170b6a01f25d369e14223cdef5952915c257fc5`, which paginates sealed facts and requires complete coverage before attestation. Image `vibe-trading:deploy-5170b6a01f25-20261209034503-382085` (a80504169ee7); rollback `deploy-a41d8b75b53b-20261203193325-775670` (90e6ce2ec791). Codex verified retention, healthy, zero restarts, /live and /health 200, no serious errors in 24 h, PPI_TRADING_DISABLED=True in both services. Natural report delivery acceptance belongs to the separate financial-report task.
+
+At review, fork/main `62d2998ae13c2c464561c36ec244202f645e6d18` differs from production only in AGENTS.md via merged PR #105. No deploy needed for that policy or subsequent documentation. Production checkout remains clean at 5170b6a0. Before authenticated GitHub operations follow current AGENTS.md identity gate; SSH greeting alone is insufficient. ChatGPT verified the authorized login and numeric ID through its GitHub connection before this documentation write.
+
+Administrative closure PASS: Codex found no eligible remaining update artifacts, branches or worktrees to retire; no deletion, restart, code/data change or space recovered. Four remote branches (main, BYMA backtest, web reader PR #99, Hermes comparison), 14 archive tags; two local branches (main and BYMA backtest), three worktrees (production, BYMA backtest, detached vibe-trading with historical local changes), empty stash. PR #105 branch absent. OAuth renewal deferred; residual old-session warnings accepted. Historical November sync review directory and stopped September/October validation containers/images are outside this update's scope; do not treat as approved deletions. Archived sessions and backups follow existing retention policy.
+
+Upstream review on 09/12: 91 commits after v0.1.20, no newer stable release at that time. Defer sync until a new stable release or reassessment around 14/12; evaluate memory migration, skill/tool loading, MCP readonlyTools, risk calendar fix, Codex stream completion and security dependencies. No new candidate or code changes authorized by this closure.
 
 ## Post-v0.1.20 cleanup audit (2026-12-03)
 
