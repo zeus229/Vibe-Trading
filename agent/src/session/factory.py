@@ -266,7 +266,7 @@ class SessionAgentFactory:
 
                 # Attest from the durable turn, never from model text.
                 trail = [
-                    {"tool": item.get("name"), "status": item.get("status")}
+                    {"tool": item.get("name"), "status": item.get("status"), "content": item.get("content")}
                     for item in runtime.thread.turn_items(attempt_id) if item.type == "tool_result"
                 ]
                 result["sealed_financial_report"] = successful_report_seal(sealed, result.get("status"), trail)

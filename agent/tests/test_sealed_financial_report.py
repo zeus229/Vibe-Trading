@@ -16,6 +16,7 @@ def _result(kind="weekly"):
     return {
         "result_id": ID,
         "content_hash": HASH,
+        "input_manifest_hash": "b" * 64,
         "payload": {"kind": kind, "period": ["2026-11-20", "2026-11-27"], "documents": []},
     }
 
@@ -43,6 +44,9 @@ def test_exact_result_loaded_by_existing_readonly_connector(monkeypatch):
     assert requested[0]["result_id"] == ID
     with pytest.raises(ValueError, match="does not match"):
         sealed_report.load_report(ID, "b" * 64)
+    monkeypatch.setattr(sealed_report, "_read_sealed", lambda *a: _result() | {"result_id": "other"})
+    with pytest.raises(ValueError, match="does not match"):
+        sealed_report.load_report(ID, HASH)
     env["ASISTENTE_CASA_SEALED_REPORTS_ENABLED"] = ""
     with pytest.raises(ValueError, match="disabled"):
         sealed_report.load_report(ID, HASH)
@@ -227,7 +231,8 @@ def test_sealed_risk_rejects_other_identity_or_currency(identity, currency, monk
 
 def test_reply_seal_requires_successful_grounding_from_runtime_tool():
     result = {**_result(), "input_manifest_hash": "b" * 64}
-    attested = [{"tool": "sealed_financial_facts", "status": "ok"}]
+    attested = [{"tool": "sealed_financial_facts", "status": "ok",
+                 "content": sealed_report.SealedFinancialFacts(result).execute()}]
     seal = sealed_report.successful_report_seal
     assert seal(result, "success", []) is None
     assert seal(result, "error", attested) is None
@@ -239,13 +244,14 @@ def test_reply_seal_requires_successful_grounding_from_runtime_tool():
     }
 
 
-@pytest.mark.parametrize("tool, arguments", [
-    ("sealed_financial_facts", {}),
-    ("sealed_ppi_document", {"document_id": HASH}),
-    ("sealed_weekly_risk", {}),
-    (None, {}),
+@pytest.mark.parametrize("tool, arguments, multipart", [
+    ("sealed_financial_facts", {}, False),
+    ("sealed_financial_facts", {}, True),
+    ("sealed_ppi_document", {"document_id": HASH}, False),
+    ("sealed_weekly_risk", {}, False),
+    (None, {}, False),
 ])
-def test_sealed_tools_through_agent_loop(tmp_path, monkeypatch, tool, arguments):
+def test_sealed_tools_through_agent_loop(tmp_path, monkeypatch, tool, arguments, multipart):
     from src.agent.runtime import AgentRuntime
     from src.memory.persistent import PersistentMemory
     from src.kernel.contracts import LLMResponse, ToolCallRequest
@@ -255,6 +261,11 @@ def test_sealed_tools_through_agent_loop(tmp_path, monkeypatch, tool, arguments)
 
     result = _result("weekly" if tool == "sealed_weekly_risk" else "intraday")
     result["input_manifest_hash"] = "b" * 64
+    if multipart:
+        result["payload"]["positions"] = [
+            {"instrument_id": f"position-{i}", "ticker": f"T{i}", "weight_pct": i / 7}
+            for i in range(220)
+        ]
     if tool == "sealed_ppi_document":
         result["payload"]["documents"] = [{"document_id": HASH}]
     monkeypatch.setattr(sealed_report, "_read_sealed", lambda *a, **k: b"fixture")
@@ -265,20 +276,30 @@ def test_sealed_tools_through_agent_loop(tmp_path, monkeypatch, tool, arguments)
     registry, briefing = sealed_report.prepare_registry(ToolRegistry(policy=ToolPolicy.from_config(get_env_config())), result)
     offered = []
     systems = []
+    provider_pages = set()
+    pages = json.loads(registry.get("sealed_financial_facts").execute())["total_pages"] if multipart else 1
+    if multipart:
+        assert pages > 1
 
     class ScriptedProvider:
         def stream_chat(self, messages, tools=None, **kwargs):
             offered.append(tools)
             systems.append(messages[0]["content"])
-            if tool is not None and len(offered) == 1:
+            if multipart:
+                provider_pages.update(
+                    item["content"] for item in messages
+                    if item.get("role") == "tool" and isinstance(item.get("content"), str)
+                )
+            if tool is not None and len(offered) <= pages:
+                args = {"page": len(offered)} if multipart else arguments
                 return LLMResponse(content="", tool_calls=[
-                    ToolCallRequest(id="fixture-call", name=tool, arguments=arguments),
+                    ToolCallRequest(id=f"fixture-call-{len(offered)}", name=tool, arguments=args),
                 ])
             return LLMResponse(content="Observación de prueba sin montos ni órdenes.")
 
     runtime = SessionRuntime(ThreadLog(tmp_path / "session" / "thread.jsonl"), "session")
     recorder = runtime.begin_turn("turn-1")
-    agent = AgentRuntime(registry=registry, llm=ScriptedProvider(), max_iterations=3,
+    agent = AgentRuntime(registry=registry, llm=ScriptedProvider(), max_iterations=pages + 2,
                          thread_recorder=recorder, system_instructions=briefing,
                       persistent_memory=PersistentMemory(memory_dir=tmp_path / "memory"))
     (tmp_path / "run").mkdir()
@@ -287,10 +308,13 @@ def test_sealed_tools_through_agent_loop(tmp_path, monkeypatch, tool, arguments)
     assert reply["status"] == "success"
     assert "trading_account" not in registry
     assert systems[0].endswith(briefing)
-    trail = [{"tool": item.get("name"), "status": item.get("status")}
+    trail = [{"tool": item.get("name"), "status": item.get("status"), "content": item.get("content")}
              for item in runtime.thread.turn_items("turn-1") if item.type == "tool_result"]
     if tool is not None:
-        assert [(item["tool"], item["status"]) for item in trail] == [(tool, "ok")]
+        assert [(item["tool"], item["status"]) for item in trail] == [(tool, "ok")] * pages
+        if multipart:
+            assert [json.loads(item["content"])["page"] for item in trail] == list(range(1, pages + 1))
+            assert {item["content"] for item in trail} <= provider_pages
         assert "run_dir" not in registry.get(tool).parameters["properties"]
     seal = sealed_report.successful_report_seal(result, reply["status"], trail)
     assert seal == ({key: result[key] for key in ("result_id", "content_hash", "input_manifest_hash")}
@@ -337,7 +361,8 @@ def test_sealed_turn_through_session_service_is_isolated_and_attested(consume, t
                            model=None, provider=None)
             if consume:
                 recorder.tool_result({"role": "tool", "tool_call_id": "c", "name": "sealed_financial_facts",
-                                      "content": "{}"}, status="ok")
+                                      "content": seen["agent"]["registry"].get("sealed_financial_facts").execute()},
+                                     status="ok")
             return {"status": "success", "content": "texto"}
 
     result = {**_result("intraday"), "input_manifest_hash": "b" * 64}
@@ -366,3 +391,77 @@ def test_sealed_turn_through_session_service_is_isolated_and_attested(consume, t
     reply = [m for m in service.get_messages(session.session_id) if m.role == "assistant"][-1]
     assert reply.metadata.get("sealed_financial_report") == (
         {"result_id": ID, "content_hash": HASH, "input_manifest_hash": "b" * 64} if consume else None)
+
+
+@pytest.mark.parametrize("kind", ["intraday", "eod", "weekly"])
+def test_pages_reconstruct_all_permitted_facts_and_attest_only_exact_coverage(kind):
+    result = _result(kind)
+    facts = result["payload"]
+    facts["positions"] = [
+        {"instrument_id": f"instrument-{i}", "ticker": f"T{i}", "weight_pct": i / 7,
+         "day": "2026-11-27", "contribution_pct": i / 9, "absolute_cost": "private-amount"}
+        for i in range(145)
+    ]
+    facts["attribution"] = {"residual_pp": 0.02, "positions": [
+        {"instrument_id": f"instrument-{i}", "contribution_pct": i / 8}
+        for i in range(145)
+    ]}
+    facts["shared_context"] = {"events": [
+        {"api_key": "tiny-secret", **{f"field_{i}": "evento económico " * 6 for i in range(110)}}
+    ]}
+    facts["documents"] = [{"document_id": "ppi-fixture", "title": "Boletín", "secret": "provider-secret"}]
+
+    from src.config.limits import truncate_tool_result
+    from src.tools.redaction import RESULT_SINK, redact_payload, redact_tool_result
+
+    tool = sealed_report.SealedFinancialFacts(result)
+    first = json.loads(tool.execute())
+    assert first["page"] == 1 and first["total_pages"] > 1
+    expected = redact_payload(sealed_report._analyst_evidence(result), sink=RESULT_SINK)
+    paths = {}
+    trail = []
+    for page in range(1, first["total_pages"] + 1):
+        content = tool.execute(page)
+        assert len(content) <= 9000 and truncate_tool_result(redact_tool_result(content)) == content
+        assert not any(secret in content for secret in ("private-amount", "provider-secret", "tiny-secret"))
+        output = json.loads(content)
+        assert output["status"] == "ok" and output["page"] == page
+        assert output["total_pages"] == first["total_pages"]
+        data = output["data"]
+        assert all(data[key] == result[key] for key in sealed_report._SEAL_KEYS)
+        for fragment in data["facts"]:
+            path = tuple(fragment["path"])
+            assert path not in paths
+            paths[path] = fragment["value"]
+        trail.append({"tool": tool.name, "status": "ok", "content": content})
+
+    def reassemble(node, path):
+        if path in paths:
+            return paths.pop(path)
+        if isinstance(node, list):
+            return [reassemble(item, (*path, i)) for i, item in enumerate(node)]
+        return {k: reassemble(v, (*path, k)) for k, v in node.items()}
+
+    assert reassemble(expected["payload"], ()) == expected["payload"]
+    assert not paths
+    seal = sealed_report.successful_report_seal
+    assert seal(result, "success", trail[:-1] + trail[:1]) is None
+    assert seal(result, "success", trail[:-1] + [trail[-1] | {"content": trail[-1]["content"][:-1]}]) is None
+    other = _result(kind) | {"payload": facts, "content_hash": "c" * 64}
+    other_tool = sealed_report.SealedFinancialFacts(other)
+    assert seal(result, "success", trail[:-1] + [trail[-1] | {"content": other_tool.execute(first["total_pages"])}]) is None
+    assert seal(result, "success", list(reversed(trail)) + trail[:1]) == {
+        key: result[key] for key in sealed_report._SEAL_KEYS
+    }
+    for page in (0, True, "2", first["total_pages"] + 1):
+        assert json.loads(tool.execute(page))["status"] == "error"
+
+
+def test_oversized_indivisible_fact_fails_closed():
+    result = _result()
+    result["payload"]["shared_context"] = {"events": [{"text": "a" * 15_000}]}
+    with pytest.raises(ValueError, match="sealed_fact_exceeds_page_budget"):
+        sealed_report.SealedFinancialFacts(result).execute()
+    assert sealed_report.successful_report_seal(result, "success", [
+        {"tool": "sealed_financial_facts", "status": "ok", "content": "{}"}
+    ]) is None
