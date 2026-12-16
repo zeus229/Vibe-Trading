@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from functools import cached_property
+import hashlib
 import json
 import re
 
@@ -225,6 +226,110 @@ class SealedWeeklyRisk(SealedFinancialFacts):
         return json.dumps(risk, ensure_ascii=False, allow_nan=False)
 
 
+class SealedDailyRisk(SealedFinancialFacts):
+    name = "sealed_daily_risk"
+    parameters = _NO_ARGUMENTS
+    description = (
+        "Run Risk X-Ray for the fixed weights of this exact Cierre, separately for "
+        "Argentine equities and CEDEARs in ARS. Reports historical risk and its coverage."
+    )
+
+    def execute(self, *, run_dir: str | None = None) -> str:
+        return self._risk
+
+    @cached_property
+    def _risk(self) -> str:
+        from datetime import date, timedelta
+        import pandas as pd
+
+        from backtest.risk_xray import compute_risk_xray
+        from src.tools.portfolio_risk_tool import PortfolioRiskXrayTool, _fetch_asistente_casa_history
+
+        facts = self.result["payload"]
+        end = facts["period"][-1]
+        start = (date.fromisoformat(end) - timedelta(days=540)).isoformat()
+        groups, unavailable = [], []
+        for family in ("ACCIONES", "CEDEARS"):
+            positions = [row for row in facts["positions"] if row["instrument_type"] == family
+                         and (row["weight_pct"] or 0) > 0]
+            if not positions:
+                continue
+            weights = {row["ticker"]: row["weight_pct"] / 100 for row in positions}
+            ids = {row["ticker"]: row["instrument_id"] for row in positions}
+            try:
+                if len(weights) != len(positions) or len(weights) < 2 or not all(ids) or not all(ids.values()):
+                    raise ValueError("invalid_basket")
+                symbols = sorted(weights)
+                raw = _fetch_asistente_casa_history(
+                    codes=symbols, start_date=start, end_date=end, interval="1D",
+                    expected_instruments=ids, asset_type=family,
+                )
+                frame = PortfolioRiskXrayTool._closes_frame(raw, symbols)
+                frame.index = pd.to_datetime(frame.index, format="%Y-%m-%d", errors="raise")
+                if frame.index.has_duplicates or not frame.index.is_monotonic_increasing:
+                    raise ValueError("invalid_risk_dates")
+                # Leave an explicit gap on missing weekdays unless Asistente attested a closure.
+                closed = pd.to_datetime(raw.get("_non_trading", []), format="%Y-%m-%d", errors="raise")
+                weekdays = pd.bdate_range(frame.index[0], end).difference(closed)
+                frame = frame.reindex(frame.index.union(weekdays)).sort_index().where(lambda panel: panel.gt(0))
+                valid = frame.pct_change(fill_method=None).dropna(how="any")
+                if len(valid) < 252 or not timedelta(0) <= date.fromisoformat(end) - valid.index[-1].date() <= timedelta(days=7):
+                    raise ValueError("insufficient_aligned_history")
+                first = frame.index.get_loc(valid.index[-252])
+                sample = frame.iloc[first - 1:]
+                risk = compute_risk_xray(sample, weights, periods_per_year=252)
+                if risk["skipped"] or risk["inputs"]["return_observations"] != 252:
+                    raise ValueError("unexpected_risk_coverage")
+                pair = risk["correlation"]["max_pair"]
+                contributions = sorted(
+                    (row for row in risk["risk_contributions"]["assets"] if row["contribution_pct"] is not None),
+                    key=lambda row: -row["contribution_pct"],
+                )
+                groups.append({
+                    "family": family, "symbols": symbols, "covered_pct": round(sum(weights.values()) * 100, 4),
+                    "first_return": valid.index[-252].date().isoformat(), "last_return": valid.index[-1].date().isoformat(),
+                    "return_count": risk["inputs"]["return_observations"],
+                    "history_sha256": hashlib.sha256(sample.to_json(orient="split", double_precision=15).encode()).hexdigest(),
+                    "volatility_pct": round(risk["volatility"]["annualized_vol"] * 100, 2),
+                    "var_95_pct": round(risk["tail_risk"]["var_95"] * 100, 2),
+                    "es_95_pct": round(risk["tail_risk"]["expected_shortfall_95"] * 100, 2),
+                    "drawdown_pct": round(risk["drawdown"]["max_drawdown"] * 100, 2),
+                    "max_pair": {"symbols": pair["symbols"], "corr": round(pair["corr"], 3)} if pair else None,
+                    "risk_contributor": (
+                        {"symbol": contributions[0]["symbol"], "pct": round(contributions[0]["contribution_pct"], 2)}
+                        if contributions else None
+                    ),
+                })
+            except (ValueError, TypeError, KeyError, OverflowError):
+                unavailable.append(family)
+        return _encode({
+            "status": "ok" if groups else "unavailable",
+            "seal": {key: self.result[key] for key in _SEAL_KEYS}, "as_of": end,
+            "method": "vibe_risk_xray_ars_daily_v1", "groups": groups, "unavailable_families": unavailable,
+        })
+
+
+def successful_daily_risk(seal, tool_trail, *, provider_pages):
+    """Forward only risk evidence consumed in the same attested analysis turn."""
+    if seal is None:
+        return None
+    from src.product.tool_replay import _replay_context_result
+
+    for item in tool_trail:
+        content = item.get("content")
+        if (item.get("tool") != SealedDailyRisk.name or item.get("status") != "ok"
+                or not isinstance(content, str) or len(content) > _FACTS_PAGE_LIMIT
+                or not {content, _replay_context_result(content)} & provider_pages):
+            continue
+        try:
+            risk = json.loads(content)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(risk, dict) and risk.get("seal") == seal and risk.get("method") == "vibe_risk_xray_ars_daily_v1":
+            return risk
+    return None
+
+
 def load_report(result_id: str, content_hash: str) -> dict:
     """Use the installed connector and fail closed on a wrong or missing seal."""
     if (
@@ -304,8 +409,17 @@ def prepare_registry(registry: ToolRegistry, result: dict) -> tuple[ToolRegistry
     scoped.register(SealedFinancialFacts(result))
     if result["payload"]["documents"]:
         scoped.register(SealedPPIDocument(result))
-    if result["payload"]["kind"] == "weekly":
+    kind = result["payload"]["kind"]
+    if kind == "weekly":
         scoped.register(SealedWeeklyRisk(result))
+    if kind == "eod":
+        scoped.register(SealedDailyRisk(result))
+        focus += (
+            " Después de leer el sello llama sealed_daily_risk en este mismo análisis. "
+            "Interpreta el riesgo histórico en risk_analysis por grupo, con su alcance y sin inferir causas. "
+            "La tabla del PDF incluirá las cifras verificadas; evita repetir números de riesgo en la prosa. "
+            "Si no hay muestra suficiente declara el grupo no disponible y continúa el informe."
+        )
     for name in sorted(allowed):
         tool = registry.get(name)
         if tool is not None:

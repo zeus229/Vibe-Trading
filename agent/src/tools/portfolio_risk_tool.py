@@ -47,6 +47,7 @@ class _NoRedirect(HTTPRedirectHandler):
 def _fetch_asistente_casa_history(
     *, codes: list[str], start_date: str, end_date: str, interval: str,
     expected_instruments: Mapping[str, str] | None = None,
+    asset_type: str | None = None,
 ) -> dict[str, Any]:
     """Read canonical persisted-only bars from Asistente Casa.
 
@@ -60,7 +61,10 @@ def _fetch_asistente_casa_history(
     api_key = str(get_env_value("ASISTENTE_CASA_API_KEY") or "").strip()
     if not base_url or not api_key:
         raise ValueError("Asistente Casa market-history environment is not configured")
-    query = urlencode({"symbols": ",".join(codes), "from": start_date, "to": end_date})
+    params = {"symbols": ",".join(codes), "from": start_date, "to": end_date}
+    if asset_type is not None:
+        params["asset_type"] = asset_type
+    query = urlencode(params)
     request = Request(
         f"{base_url}/inversiones/vibe/market-history?{query}",
         headers={"Accept": "application/json", "X-Vibe-API-Key": api_key},
@@ -91,6 +95,7 @@ def _fetch_asistente_casa_history(
         if isinstance(item, Mapping) and item.get("symbol"):
             problems.add(str(item["symbol"]))
     result: dict[str, Any] = {}
+    non_trading: set[str] = set()
     for code in codes:
         item = series.get(code)
         observations = item.get("observations") if isinstance(item, Mapping) else None
@@ -105,11 +110,16 @@ def _fetch_asistente_casa_history(
             problems.add(code)
             continue
         result[code] = observations
+        if asset_type is not None:
+            non_trading.update(day for day in item.get("excluded_non_trading_dates", [])
+                               if isinstance(day, str) and start_date <= day <= end_date)
     if problems or payload.get("complete") is not True:
         raise ValueError(
             "Asistente Casa history incomplete/unsafe for: " + ", ".join(sorted(problems or set(codes)))
         )
     result["_unresolved"] = []
+    if asset_type is not None:
+        result["_non_trading"] = sorted(non_trading)
     return result
 
 

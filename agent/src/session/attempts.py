@@ -131,6 +131,8 @@ class AttemptRunner:
         reply_metadata["status"] = attempt.status.value
         if result.get("sealed_financial_report") is not None:
             reply_metadata["sealed_financial_report"] = result["sealed_financial_report"]
+        if result.get("sealed_financial_risk") is not None:
+            reply_metadata["sealed_financial_risk"] = result["sealed_financial_risk"]
         if attempt.metrics:
             reply_metadata["metrics"] = attempt.metrics
         reply_metadata["elapsed_ms"] = max(0, round((time.perf_counter() - started_at) * 1000))
