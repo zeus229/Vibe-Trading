@@ -515,3 +515,48 @@ def test_compaction_cannot_attest_a_page_elided_before_provider_request():
     ]
     visibility.stream_chat(restored + messages[total - 3:])
     assert seal() == {key: result[key] for key in sealed_report._SEAL_KEYS}
+
+
+def test_daily_risk_is_scoped_to_eod_and_requires_provider_visibility():
+    result = _result("eod")
+    scoped, instruction = sealed_report.prepare_registry(
+        ToolRegistry(policy=ToolPolicy.from_config(get_env_config())), result
+    )
+    assert "sealed_daily_risk" in scoped
+    assert "llama sealed_daily_risk" in instruction
+    for kind in ("intraday", "weekly"):
+        other, _ = sealed_report.prepare_registry(
+            ToolRegistry(policy=ToolPolicy.from_config(get_env_config())), _result(kind)
+        )
+        assert "sealed_daily_risk" not in other
+    seal = {key: result[key] for key in ("result_id", "content_hash", "input_manifest_hash")}
+    data = {"seal": seal, "method": "vibe_risk_xray_ars_daily_v1", "groups": []}
+    raw = json.dumps(data)
+    trail = [{"tool": "sealed_daily_risk", "status": "ok", "content": raw}]
+    assert sealed_report.successful_daily_risk(None, trail, provider_pages={raw}) is None
+    assert sealed_report.successful_daily_risk(seal, trail, provider_pages=set()) is None
+    assert sealed_report.successful_daily_risk(seal, trail, provider_pages={raw}) == data
+
+
+def test_daily_risk_does_not_bridge_a_weekday_missing_for_every_symbol(monkeypatch):
+    import pandas as pd
+    from src.tools import portfolio_risk_tool
+
+    result = _result("eod")
+    result["payload"]["period"] = ["2026-11-27"]
+    result["payload"]["positions"] = [
+        {"ticker": t, "instrument_id": f"accion:{t}", "weight_pct": 20.0, "instrument_type": "ACCIONES"}
+        for t in ("A", "B")
+    ]
+    dates = pd.bdate_range(end="2026-11-27", periods=254).delete(80)
+    raw = {symbol: [{"date": day.strftime("%Y-%m-%d"), "close": 100 + idx * scale}
+                    for idx, day in enumerate(dates)]
+           for symbol, scale in (("A", 1), ("B", 2))}
+    monkeypatch.setattr(portfolio_risk_tool, "_fetch_asistente_casa_history", lambda **kwargs: raw)
+    report = json.loads(sealed_report.SealedDailyRisk(result).execute())
+    assert report["status"] == "unavailable"
+    assert report["unavailable_families"] == ["ACCIONES"]
+    raw["_non_trading"] = [pd.bdate_range(end="2026-11-27", periods=254)[80].strftime("%Y-%m-%d")]
+    report = json.loads(sealed_report.SealedDailyRisk(result).execute())
+    assert report["status"] == "ok"
+    assert report["groups"][0]["return_count"] == 252

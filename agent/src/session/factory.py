@@ -263,7 +263,7 @@ class SessionAgentFactory:
             result["streamed_text"] = checkpoint.text
             result["usage"] = recorder.usage
             if sealed is not None:
-                from src.portfolio.sealed_report import successful_report_seal
+                from src.portfolio.sealed_report import successful_daily_risk, successful_report_seal
 
                 # Attest from the durable turn, never from model text.
                 trail = [
@@ -273,6 +273,8 @@ class SessionAgentFactory:
                 result["sealed_financial_report"] = successful_report_seal(
                     sealed, result.get("status"), trail, provider_pages=llm.pages,
                 )
+                if risk := successful_daily_risk(result["sealed_financial_report"], trail, provider_pages=llm.pages):
+                    result["sealed_financial_risk"] = risk
 
             if result.get("run_dir"):
                 metrics = load_metrics(Path(result["run_dir"]))
