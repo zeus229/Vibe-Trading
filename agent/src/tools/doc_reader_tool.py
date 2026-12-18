@@ -19,6 +19,7 @@ from src.tools.path_utils import FileRoots
 
 import json
 from pathlib import Path
+from threading import Lock
 from typing import Any, Callable
 
 from src.kernel.progress import emit_progress
@@ -29,6 +30,7 @@ from src.tools.path_utils import safe_document_path
 
 _MAX_CHARS = 15000
 _MIN_TEXT_PER_PAGE = 50
+_PDFIUM_LOCK = Lock()
 _ENCODING_FALLBACK = ("utf-8", "utf-8-sig", "gbk", "gb2312", "big5", "latin-1")
 
 _IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".tiff", ".tif"}
@@ -136,6 +138,15 @@ def _read_pdf(
     path: Path, pages: str, min_text_per_page: int = _MIN_TEXT_PER_PAGE, *, data: bytes | None = None
 ) -> str:
     """Extract PDF text; OCR pages with too little text."""
+    # PDFium is not thread-safe, even for separate documents. Keep the
+    # complete native document lifetime inside the shared lock.
+    with _PDFIUM_LOCK:
+        return _read_pdf_document(path, pages, min_text_per_page, data=data)
+
+
+def _read_pdf_document(
+    path: Path, pages: str, min_text_per_page: int, *, data: bytes | None
+) -> str:
     try:
         import pypdfium2 as pdfium  # type: ignore
     except ImportError:
