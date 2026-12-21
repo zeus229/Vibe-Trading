@@ -56,9 +56,11 @@ def test_live_returns_healthy(local_client: TestClient):
     assert body["service"] == "Vibe-Trading API"
 
 
-def test_health_alias_is_removed(local_client: TestClient):
+def test_health_alias_matches_live(local_client: TestClient):
+    """Fork: Asistente Casa monitors /health and parses it as JSON."""
     resp = local_client.get("/health")
-    assert resp.status_code == 404
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "healthy"
 
 
 def test_ready_returns_200_when_provider_ready(

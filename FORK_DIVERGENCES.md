@@ -28,6 +28,7 @@ Kept, and where it now lives:
 - **Sealed reports.** Registry scope, pagination, attestation and daily risk are unchanged. A sealed turn
   has no memory store, never detaches work to the background and refuses background wake turns.
 - PPI scope and calculator, `.BA` and ISIN identity locks, observed-call evidence, evidence retention,
+  the `/health` alias removed upstream (Asistente Casa parses it as JSON),
   verified PDF bytes and the PDFium lock (PR #107), web-reader deadlines, forwarded IPs, Nexo link.
 
 Runtime settings for this host: `VIBE_TRADING_PAPER_AUTO_SETTLE=0` and `VIBE_TRADING_BACKGROUND_WAKE=0`

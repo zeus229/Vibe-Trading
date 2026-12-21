@@ -231,6 +231,11 @@ def register_system_routes(
         """
         return _health_payload()
 
+    @app.get("/health", response_model=HealthResponse)
+    async def health_check():
+        """Fork: alias of ``/live`` for Asistente Casa. Without it the SPA fallback answers 200 with HTML."""
+        return _health_payload()
+
     @app.get("/ready")
     async def readiness_probe():
         """Readiness: the configured LLM provider looks usable.
