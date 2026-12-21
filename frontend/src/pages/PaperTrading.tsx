@@ -1,573 +1,734 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { ShadowEvidence } from "@/components/portfolio/ShadowEvidence";
+import { shadowFigure, shadowWarning } from "@/lib/shadowComparison";
+import { DividendBalance } from "@/components/portfolio/AccountHistory";
+import { ReturnPeriods, ShadowPeriods } from "@/components/portfolio/ReturnPeriods";
+import { ExecutionComparison } from "@/components/portfolio/ExecutionComparison";
+import { LinkResearch } from "@/components/projects/LinkResearch";
+import { PaperSnapshot } from "./PaperSnapshot";
+import { AutomationPanel } from "./AutomationPanel";
+import { PersonalStrategy, Curve } from "./PersonalStrategy";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { FlaskConical, Plus, Trash2 } from "lucide-react";
+import { Link, useNavigate, useSearchParams } from "react-router";
+import { MiniEquityChart } from "@/components/charts/MiniEquityChart";
 import {
   paperApi,
+  combineShadows,
+  type CombinedComparison,
   type PaperAccount,
-  type PaperOrder,
-  type PaperPosition,
-  type PaperResult,
+  type PaperSummary,
+  type PaperPreview,
 } from "@/lib/api";
 
 const field =
-  "w-full rounded-lg border border-border bg-background px-3 py-2 text-sm";
+  "block w-full min-w-0 rounded-lg border border-border bg-background px-3 py-2 text-sm";
 const button =
   "rounded-lg border border-border px-3 py-2 text-sm hover:bg-muted disabled:opacity-50";
-const panel = "rounded-2xl border border-border bg-card p-5 space-y-4";
+const primary =
+  "rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50";
+const table =
+  "w-full whitespace-nowrap text-start text-sm tabular-nums [&_td]:p-2 [&_th]:p-2 [&_th]:text-start [&_th]:font-normal [&_th]:text-muted-foreground [&_tr]:border-b [&_tr]:border-border";
+const currencies = { us: "USD", hk: "HKD", cn_a: "CNY" };
+const fmt = (n: number | string) =>
+  Number(n).toLocaleString(undefined, { maximumFractionDigits: 4 });
+const percent = (n: number | null) =>
+  n == null
+    ? "—"
+    : n.toLocaleString(undefined, {
+        style: "percent",
+        maximumFractionDigits: 2,
+      });
+
+function PinnedSimulation({ run, pin, onCreated }: {
+  run: string; pin: string; onCreated: (id: string, binding?: { id: string; version: string }) => void;
+}) {
+  const { t } = useTranslation();
+  const [preview, show] = useState<PaperPreview>();
+  const [failed, fail] = useState("");
+  const [busy, wait] = useState(false);
+  const [created, finish] = useState("");
+  const [requestId] = useState(() => crypto.randomUUID());
+  const [automatic, enable] = useState(false);
+  const valid = /^[a-f0-9]{64}$/.test(pin) && !!run;
+  useEffect(() => {
+    if (!valid) return;
+    let current = true;
+    paperApi.preview(run, pin)
+      .then((result) => { if (current) show(result); })
+      .catch(() => { if (current) fail("projects.changedEvidence"); });
+    return () => { current = false; };
+  }, [run, pin, valid]);
+
+  if (!valid || (!preview && failed)) return <p role="alert">{t("projects.changedEvidence")}</p>;
+  if (!preview) return <p role="status">{t("paper.working")}</p>;
+  const market = preview.differences.market;
+  const currency = currencies[market];
+  const ref = { strategy_ref: run, report_sha256: pin, automatic, start: "next_session" };
+  return <section className="space-y-3 rounded-xl border border-border bg-card p-4">
+    <h2 className="font-medium">{t("paper.fromRun")} · {t(`paper.${market}`)}</h2>
+    <Link className="break-all text-xs text-primary" to={`/runs/${encodeURIComponent(run)}?report_sha256=${pin}`}>
+      {t("reports.fullReport")} · {run} · {pin.slice(0, 12)}
+    </Link>
+    <p className="break-words">{preview.symbols.join(", ")}</p>
+    <p className="text-xs text-muted-foreground">{t("paper.execution", {
+      rate: percent(preview.differences.backtest_slippage),
+    })}</p>
+    {created ? <p role="status">{t("paper.accounts")} · {created}</p> :
+      <form onSubmit={async (event) => {
+        event.preventDefault();
+        if (busy) return;
+        const fields = new FormData(event.currentTarget);
+        wait(true);
+        fail("");
+        try {
+          const result = await paperApi.write({
+            action: "create", ...ref, base_currency: currency,
+            label: String(fields.get("label")).trim(), cash: fields.get("cash"), request_id: requestId,
+          });
+          if (!result.id) throw new Error(t("projects.saveError"));
+          finish(result.id);
+          const bindings = result.versions?.filter(v => v.binding_id === result.binding_id);
+          onCreated(result.id, result.binding_id && bindings?.length === 1 && bindings[0].sha256 === preview.version
+            ? { id: result.binding_id, version: preview.version } : undefined);
+        } catch (error) { fail((error as Error).message); }
+        finally { wait(false); }
+      }}>
+        <fieldset disabled={busy} className="flex flex-wrap items-end gap-3">
+          <label>{t("paper.label")}<input className={field} name="label" required maxLength={80} /></label>
+          <label>{t("paper.cash")} · {currency}<input className={field} name="cash" type="number" min="0.01" step="0.01" required /></label>
+          <label className="flex items-center gap-2 py-2">
+            <input type="checkbox" checked={automatic} onChange={(e) => enable(e.target.checked)} />
+            {t("paper.daily")}
+          </label>
+          <button className={primary} type="submit">{busy ? t("paper.working") : t("paper.create")} · {t("paper.nextSession")}</button>
+          {!busy && <Link className="py-2 text-primary" to="/" state={{ paperDraft: t("paper.fromRun") + " · " + JSON.stringify(ref) }}>
+            {t("paper.askAgent")} →
+          </Link>}
+        </fieldset>
+        {automatic && <p className="mt-2 text-xs">{t("paper.executionNote")}</p>}
+        {failed && <p role="alert" className="mt-2 text-destructive">{failed}</p>}
+      </form>}
+  </section>;
+}
 
 export function PaperTrading() {
   const { t } = useTranslation();
-  const [accounts, setAccounts] = useState<PaperAccount[]>([]);
-  const [selected, setSelected] = useState("");
-  const [label, setLabel] = useState("");
-  const [market, setMarket] = useState("us");
-  const [start, setStart] = useState("today");
-  const [cash, setCash] = useState("100000");
-  const [positions, setPositions] = useState<PaperPosition[]>([]);
-  const [orders, setOrders] = useState<PaperOrder[]>([]);
-  const [mode, setMode] = useState("orders");
-  const [strategy, setStrategy] = useState("");
-  const [date, setDate] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
-  const [result, setResult] = useState<PaperResult | null>(null);
-  const [history, setHistory] = useState<PaperResult[]>([]);
-  const account = accounts.find((a) => a.id === selected);
-  const currency =
-    account?.currency ?? { cn_a: "CNY", hk: "HKD", us: "USD" }[market];
-
+  const [query] = useSearchParams();
+  const navigate = useNavigate();
+  const project = query.get("project");
+  const idea = query.get("idea");
+  const [automatic, setAutomatic] = useState(true);
+  const [personal, setPersonal] = useState(query.has("personal"));
+  const [accounts, setAccounts] = useState<PaperSummary[]>([]);
+  const [hidden, showHidden] = useState(false);
+  const linked = query.get("account") ?? "";
+  const [requested, select] = useState(linked);
+  const [listed, markListed] = useState(false);
+  const selected = accounts.some(row => row.id === requested && (hidden || !row.hidden)) ? requested : "";
+  useEffect(() => { select(linked); }, [linked]);
+  const [account, setAccount] = useState<PaperAccount>();
+  const [error, fail] = useState("");
+  const [refresh, setRefresh] = useState(0);
   useEffect(() => {
-    let active = true;
-    paperApi
-      .list()
-      .then((items) => {
-        if (active) setAccounts(items);
-      })
-      .catch((e: Error) => {
-        if (active) setError(e.message);
-      });
+    const update = () => {
+      if (!document.hidden) setRefresh((n) => n + 1);
+    };
+    const timer = window.setInterval(update, 300_000);
+    document.addEventListener("visibilitychange", update);
     return () => {
-      active = false;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", update);
     };
   }, []);
   useEffect(() => {
-    let active = true;
-    setHistory([]);
-    setResult(null);
-    setNotice("");
-    setOrders([]);
-    setDate("");
+    let current = true;
+    fail("");
+    paperApi
+      .list(hidden)
+      .then((rows) => {
+        if (!current) return;
+        setAccounts(rows);
+        markListed(true);
+        select((id) => id || rows[0]?.id || "");
+      })
+      .catch((e) => {
+        if (current) {
+          markListed(false);
+          setAccounts([]);
+          fail(e.message);
+        }
+      });
+    return () => {
+      current = false;
+    };
+  }, [hidden, refresh]);
+  useEffect(() => {
+    let current = true;
+    if (!selected) setAccount(undefined);
     if (selected)
       paperApi
-        .history(selected)
-        .then((items) => {
-          if (active) setHistory(items);
+        .get(selected)
+        .then((row) => {
+          if (!current) return;
+          if (row.id !== selected || (row.hidden && !hidden)) {
+            setAccount(undefined);
+            fail(t("paper.accountUnavailable"));
+            return;
+          }
+          setAccount(row);
         })
-        .catch((e: Error) => {
-          if (active) setError(e.message);
+        .catch((e) => {
+          if (current) {
+            setAccount(undefined);
+            fail(e.message);
+          }
         });
     return () => {
-      active = false;
+      current = false;
     };
-  }, [selected]);
-
-  async function create(event: FormEvent) {
-    event.preventDefault();
-    setBusy(true);
-    setError("");
-    try {
-      const created = await paperApi.create({
-        label,
-        market,
-        start,
-        account_state: { cash: Number(cash), positions },
-      });
-      setAccounts((items) => [created, ...items]);
-      setSelected(created.id);
-      setLabel("");
-      setPositions([]);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-  async function advance(event: FormEvent) {
-    event.preventDefault();
-    if (!account) return;
-    setBusy(true);
-    setError("");
-    setNotice("");
-    try {
-      const reply = await paperApi.advance(account.id, {
-        expected_revision: account.revision,
-        to_date: date,
-        ...(mode === "strategy" ? { strategy_path: strategy } : { orders }),
-      });
-      setAccounts((items) =>
-        items.map((a) => (a.id === reply.account.id ? reply.account : a)),
-      );
-      setResult(reply.result);
-      setNotice(t(reply.committed ? "paper.saved" : "paper.notSaved"));
-      if (reply.committed) setHistory((items) => [...items, reply.result]);
-    } catch (e) {
-      setError((e as Error).message);
-      // A timed-out request may have committed. Reload before any explicit retry.
-      try {
-        setAccounts(await paperApi.list());
-      } catch {
-        /* The original error stays visible. */
-      }
-    } finally {
-      setBusy(false);
-    }
-  }
-  const shown = result ?? account?.last_result;
-  const number = (value: number) =>
-    value.toLocaleString(undefined, { maximumFractionDigits: 4 });
+  }, [selected, refresh, hidden]);
+  const nav = account?.nav ?? [],
+    last = nav[nav.length - 1];
+  const gap = account?.report.gap;
+  const matches = account?.binding_id
+    ? account.versions.filter(row => row.binding_id === account.binding_id)
+    : [];
+  const binding = matches.length === 1 ? matches[0] : undefined;
+  const pinned = selected === linked && !!linked && (query.has("binding") || query.has("version"));
+  const changed = pinned && account?.id === selected && (
+    account.mode !== "strategy" || account.hidden || !binding ||
+    query.getAll("account").length !== 1 || query.getAll("binding").length !== 1 || query.getAll("version").length !== 1 ||
+    binding.binding_id !== query.get("binding") || binding.sha256 !== query.get("version")
+  );
+  const balance = (row: PaperAccount["nav"][number]) =>
+    row.gap || row.provisional || row.hindsight ? null : row.nav_base;
+  const latestBalance = last && balance(last);
+  const confirmed = nav.filter(row => balance(row) != null);
+  const latestConfirmed = confirmed[confirmed.length - 1];
+  const pin = query.get("report_sha256");
+  const run = query.get("run"),
+    snapshot = query.get("snapshot"),
+    source = query.get("source");
+  const draft = run
+    ? t("paper.fromRun") + " · run_id=" + JSON.stringify(run)
+    : snapshot && source
+      ? t("paper.track") +
+        " · " +
+        JSON.stringify({ snapshot_id: snapshot, portfolio_source: source })
+      : t("paper.newAccount");
   return (
-    <div className="mx-auto max-w-6xl space-y-6 p-4 sm:p-8">
-      <header className="space-y-2">
-        <div className="flex items-center gap-3">
-          <FlaskConical className="text-primary" />
+    <main className="mx-auto max-w-5xl space-y-6 p-4 pb-16 text-sm sm:p-8">
+      <header className="flex flex-wrap items-center justify-between gap-4">
+        <div className="space-y-2">
           <h1 className="text-2xl font-semibold">{t("paper.title")}</h1>
+          <p className="max-w-xl text-muted-foreground">
+            {t("paper.description")}
+          </p>
         </div>
-        <p className="max-w-3xl text-sm text-muted-foreground">
-          {t("paper.description")}
-        </p>
+        {pin === null && <div className="flex flex-wrap items-center gap-3">
+        {!snapshot && <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={automatic} onChange={e=>setAutomatic(e.target.checked)}/>{t("paper.daily")}</label>}
+        <Link className={primary} to="/" state={{ paperDraft: snapshot || automatic ? draft : draft+" · automatic=false" }}>
+          {run
+            ? t("paper.fromRun")
+            : snapshot && source
+              ? t("paper.track")
+              : t("paper.newAccount")}{" "}
+          · {t("paper.askAgent")} →
+        </Link>
+        </div>}
       </header>
-      {error && (
-        <div
-          role="alert"
-          className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm"
-        >
-          {error}
-        </div>
+      {pin !== null && (
+        <PinnedSimulation key={JSON.stringify([run, pin, project, idea])} run={run ?? ""} pin={pin}
+          onCreated={(id, attachment) => {
+            if (project && run && attachment) {
+              const next = new URLSearchParams({
+                account: id, binding: attachment.id, version: attachment.version,
+                project, source_run: run, source_report: pin,
+              });
+              if (idea) next.set("idea", idea);
+              navigate({ search: next.toString() }, { replace: true });
+            }
+            setPersonal(false);
+            select(id);
+            setRefresh((n) => n + 1);
+          }} />
       )}
-      <div className="grid gap-6 lg:grid-cols-[minmax(260px,1fr)_2fr]">
-        <aside className="space-y-4">
-          <section className={panel}>
-            <label className="block text-sm font-medium">
+      {!accounts.length && <p className="text-xs text-muted-foreground">{t("automation.host")}</p>}
+      <div className="flex gap-2">
+        <button
+          className={!personal ? primary : button}
+          onClick={() => setPersonal(false)}
+        >
+          {t("paper.accounts")}
+        </button>
+        <button
+          className={personal ? primary : button}
+          onClick={() => setPersonal(true)}
+        >
+          {t("paper.personal")}
+        </button>
+      </div>
+      {error && (
+        <p role="alert" className="text-destructive">
+          {error}
+        </p>
+      )}
+      {personal ? (
+        <PersonalStrategy />
+      ) : (
+        <>
+          <PaperSnapshot onCreated={(id) => { select(id); setRefresh((n) => n + 1); }} />
+          {accounts.filter((a) => a.shadow).length >= 2 && (
+            <CombinedShadows accounts={accounts.filter((a) => a.shadow)} />
+          )}
+          <div className="flex flex-wrap items-end gap-4 border-b border-border pb-4">
+            <label className="min-w-48 flex-1">
               {t("paper.accounts")}
               <select
-                className={`${field} mt-2`}
+                className={field}
                 value={selected}
-                disabled={busy}
-                onChange={(e) => setSelected(e.target.value)}
+                disabled={!accounts.length}
+                onChange={(e) => {
+                  fail("");
+                  select(e.target.value);
+                }}
               >
-                <option value="">{t("paper.newAccount")}</option>
+                {!selected && <option value="" disabled>{listed && requested ? t("paper.accountUnavailable") : ""}</option>}
                 {accounts.map((a) => (
                   <option key={a.id} value={a.id}>
-                    {a.label} · {a.currency}
+                    {a.shadow ? t("paper.shadow") + " · " : ""}
+                    {a.label} · {a.base_currency}{a.interval === "5m" ? " · 5m" : ""}
                   </option>
                 ))}
               </select>
             </label>
-            {account && (
-              <>
-                <p className="text-sm text-muted-foreground">
-                  {t("paper.eligible", { date: account.start_on })}
-                </p>
-                <p className="text-2xl font-semibold">
-                  {number(account.account_state.cash)}{" "}
-                  <span className="text-sm">{currency}</span>
-                </p>
-                <p className="text-xs text-muted-foreground">
-                  {t("paper.cash")} · {account.last_date ?? t("paper.pending")}
-                </p>
-                {account.account_state.positions.map((p) => (
-                  <div
-                    key={p.symbol}
-                    className="flex justify-between gap-2 text-sm"
-                  >
-                    <span>{p.symbol}</span>
-                    <span>
-                      {number(p.qty)} × {number(p.avg_cost)}
-                    </span>
-                  </div>
-                ))}
-              </>
-            )}
-          </section>
-        </aside>
-        <main className="min-w-0 space-y-5">
-          {!account ? (
-            <form onSubmit={create} className={panel}>
-              <h2 className="text-lg font-semibold">{t("paper.newAccount")}</h2>
-              <label className="block text-sm">
-                {t("paper.label")}
-                <input
-                  className={`${field} mt-1`}
-                  required
-                  maxLength={80}
-                  value={label}
-                  onChange={(e) => setLabel(e.target.value)}
-                />
-              </label>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <label className="text-sm">
-                  {t("paper.market")}
-                  <select
-                    className={`${field} mt-1`}
-                    value={market}
-                    onChange={(e) => setMarket(e.target.value)}
-                  >
-                    {(["us", "hk", "cn_a"] as const).map((m) => (
-                      <option key={m} value={m}>
-                        {t(`paper.${m}`)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="text-sm">
-                  {t("paper.start")}
-                  <select
-                    className={`${field} mt-1`}
-                    value={start}
-                    onChange={(e) => setStart(e.target.value)}
-                  >
-                    <option value="today">{t("paper.today")}</option>
-                    <option value="next_session">
-                      {t("paper.nextSession")}
-                    </option>
-                  </select>
-                </label>
-              </div>
-              <label className="block text-sm">
-                {t("paper.cash")} ({currency})
-                <input
-                  className={`${field} mt-1`}
-                  type="number"
-                  min="0"
-                  step="any"
-                  required
-                  value={cash}
-                  onChange={(e) => setCash(e.target.value)}
-                />
-              </label>
-              <p className="text-sm font-medium">
-                {t("paper.initialPositions")}
-              </p>
-              {positions.map((p, i) => (
-                <div
-                  className="grid grid-cols-[2fr_1fr_1fr_auto] gap-2"
-                  key={i}
-                >
-                  <input
-                    aria-label={t("paper.symbol")}
-                    placeholder={t("paper.symbol")}
-                    className={field}
-                    required
-                    value={p.symbol}
-                    onChange={(e) =>
-                      setPositions((ps) =>
-                        ps.map((v, j) =>
-                          j === i ? { ...v, symbol: e.target.value } : v,
-                        ),
-                      )
-                    }
-                  />
-                  <input
-                    aria-label={t("paper.quantity")}
-                    className={field}
-                    type="number"
-                    min="0.00000001"
-                    step="any"
-                    required
-                    value={p.qty}
-                    onChange={(e) =>
-                      setPositions((ps) =>
-                        ps.map((v, j) =>
-                          j === i ? { ...v, qty: Number(e.target.value) } : v,
-                        ),
-                      )
-                    }
-                  />
-                  <input
-                    aria-label={t("paper.cost")}
-                    className={field}
-                    type="number"
-                    min="0.00000001"
-                    step="any"
-                    required
-                    value={p.avg_cost}
-                    onChange={(e) =>
-                      setPositions((ps) =>
-                        ps.map((v, j) =>
-                          j === i
-                            ? { ...v, avg_cost: Number(e.target.value) }
-                            : v,
-                        ),
-                      )
-                    }
-                  />
-                  <button
-                    type="button"
-                    className={button}
-                    aria-label={t("paper.remove")}
-                    onClick={() =>
-                      setPositions((ps) => ps.filter((_, j) => j !== i))
-                    }
-                  >
-                    <Trash2 size={16} />
-                  </button>
-                </div>
-              ))}
-              <button
-                type="button"
-                className={`${button} flex items-center gap-2`}
-                onClick={() =>
-                  setPositions((ps) => [
-                    ...ps,
-                    { symbol: "", qty: 1, avg_cost: 1 },
-                  ])
-                }
-              >
-                <Plus size={16} />
-                {t("paper.addPosition")}
-              </button>
-              <button
-                disabled={busy}
-                className={`${button} bg-primary text-primary-foreground`}
-              >
-                {t(busy ? "paper.working" : "paper.create")}
-              </button>
-            </form>
-          ) : (
-            <form onSubmit={advance} className={panel}>
-              <h2 className="text-lg font-semibold">{t("paper.advance")}</h2>
-              <p className="text-sm text-muted-foreground">
-                {t("paper.executionNote")}
-              </p>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <label className="text-sm">
-                  {t("paper.date")}
-                  <input
-                    type="date"
-                    required
-                    className={`${field} mt-1`}
-                    min={account.start_on}
-                    value={date}
-                    onChange={(e) => setDate(e.target.value)}
-                  />
-                </label>
-                <label className="text-sm">
-                  {t("paper.mode")}
-                  <select
-                    className={`${field} mt-1`}
-                    value={mode}
-                    onChange={(e) => setMode(e.target.value)}
-                  >
-                    <option value="orders">{t("paper.orders")}</option>
-                    <option value="strategy">{t("paper.strategy")}</option>
-                  </select>
-                </label>
-              </div>
-              {mode === "strategy" ? (
-                <label className="block text-sm">
-                  {t("paper.strategyPath")}
-                  <input
-                    className={`${field} mt-1`}
-                    required
-                    value={strategy}
-                    onChange={(e) => setStrategy(e.target.value)}
-                  />
-                </label>
-              ) : (
-                <>
-                  {orders.map((o, i) => (
-                    <div
-                      key={i}
-                      className="grid grid-cols-[2fr_1fr_1fr_auto] gap-2"
+            <label className="flex items-center gap-2 py-2">
+              <input
+                type="checkbox"
+                checked={hidden}
+                onChange={(e) => showHidden(e.target.checked)}
+              />
+              {t("paper.showHidden")}
+            </label>
+          </div>
+          {changed && <p role="alert" className="text-warning">
+            {t("projects.changedEvidence")} · {t("projects.paperLinkError")}
+          </p>}
+          {!changed && account && account.id === selected && (
+            <fieldset key={account.id} className="min-w-0 space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <code className="break-all text-xs text-muted-foreground">
+                  {account.id}
+                </code>
+                {account.mode === "strategy" && !account.hidden && !account.comparison && binding?.sha256 &&
+                  <LinkResearch origin={pinned && project && query.get("source_run") && query.get("source_report")
+                    ? { project, idea, run: query.get("source_run")!, report: query.get("source_report")! }
+                    : undefined} evidence={{
+                    paper_account_id: account.id, binding_id: binding.binding_id, version: binding.sha256,
+                  }} />}
+                <div className="flex gap-3">
+                  {!account.daily && !account.comparison?.stopped && (
+                    <Link
+                      className="text-primary"
+                      to="/"
+                      state={{
+                        paperDraft:
+                          t("paper.updatePrompt") + " · id=" + account.id,
+                      }}
                     >
-                      <input
-                        aria-label={t("paper.symbol")}
-                        placeholder={t("paper.symbol")}
-                        className={field}
-                        required
-                        value={o.symbol}
-                        onChange={(e) =>
-                          setOrders((os) =>
-                            os.map((v, j) =>
-                              j === i ? { ...v, symbol: e.target.value } : v,
-                            ),
-                          )
-                        }
-                      />
-                      <select
-                        aria-label={t("paper.side")}
-                        className={field}
-                        value={o.side}
-                        onChange={(e) =>
-                          setOrders((os) =>
-                            os.map((v, j) =>
-                              j === i
-                                ? {
-                                    ...v,
-                                    side: e.target.value as "buy" | "sell",
-                                  }
-                                : v,
-                            ),
-                          )
-                        }
-                      >
-                        <option value="buy">{t("paper.buy")}</option>
-                        <option value="sell">{t("paper.sell")}</option>
-                      </select>
-                      <input
-                        aria-label={t("paper.quantity")}
-                        type="number"
-                        min="0.00000001"
-                        step="any"
-                        required
-                        className={field}
-                        value={o.qty}
-                        onChange={(e) =>
-                          setOrders((os) =>
-                            os.map((v, j) =>
-                              j === i
-                                ? { ...v, qty: Number(e.target.value) }
-                                : v,
-                            ),
-                          )
-                        }
-                      />
-                      <button
-                        type="button"
-                        className={button}
-                        aria-label={t("paper.remove")}
-                        onClick={() =>
-                          setOrders((os) => os.filter((_, j) => j !== i))
-                        }
-                      >
-                        <Trash2 size={16} />
-                      </button>
+                      {t("paper.advance")} · {t("paper.askAgent")} →
+                    </Link>
+                  )}
+                  {account.comparison && !account.comparison.stopped && (
+                    <Link
+                      className="text-muted-foreground"
+                      to="/"
+                      state={{
+                        paperDraft:
+                          t("paper.stopTracking") + " · id=" + account.id,
+                      }}
+                    >
+                      {t("paper.stopTracking")} →
+                    </Link>
+                  )}
+                </div>
+              </div>
+              {!account.comparison?.stopped && <AutomationPanel key={account.id} account={account.id} updated={()=>setRefresh(n=>n+1)} />}
+              {(account.daily?.diagnosis || account.daily?.agent_error) && !account.comparison?.stopped && (
+                <section role="status" className="rounded-lg bg-muted/50 px-4 py-3">
+                  {account.daily.diagnosis && <p>{account.daily.diagnosis}</p>}
+                  {account.daily.agent_error && (
+                    <p>{t("paper.diagnosisUnavailable")}</p>
+                  )}
+                </section>
+              )}
+              <section className="space-y-4">
+                <div className="grid grid-cols-2 gap-4 tabular-nums sm:grid-cols-4">
+                  {[
+                    [t("paper.nav"), latestBalance != null ? fmt(latestBalance) : "—"],
+                    [t("paper.cash"), fmt(account.cash[account.base_currency])],
+                    [
+                      t("runDashboard.kpiTotalReturn"),
+                      percent(account.report.total_return),
+                    ],
+                    [
+                      t("runDashboard.kpiMaxDrawdown"),
+                      percent(account.report.max_drawdown),
+                    ],
+                  ].map(([label, value]) => (
+                    <div key={label}>
+                      <p className="text-muted-foreground">{label}</p>
+                      <p className="mt-1 text-xl font-medium">{value}</p>
                     </div>
                   ))}
-                  <button
-                    type="button"
-                    className={button}
-                    onClick={() =>
-                      setOrders((os) => [
-                        ...os,
-                        { symbol: "", side: "buy", qty: 1 },
-                      ])
-                    }
-                  >
-                    {t("paper.addOrder")}
-                  </button>
-                  <p className="text-xs text-muted-foreground">
-                    {t("paper.emptyOrders")}
-                  </p>
-                </>
-              )}
-              <button
-                disabled={busy}
-                className={`${button} bg-primary text-primary-foreground`}
-              >
-                {t(busy ? "paper.working" : "paper.advance")}
-              </button>
-            </form>
-          )}
-          {notice && (
-            <p role="status" className="text-sm">
-              {notice}
-            </p>
-          )}
-          {shown && (
-            <section className={panel}>
-              <h2 className="font-semibold">{t("paper.result")}</h2>
-              {shown.code && (
-                <p role="alert">
-                  {shown.code}: {shown.message}
-                </p>
-              )}
-              {shown.data_provenance && (
-                <p className="text-xs text-muted-foreground">
-                  {shown.data_provenance.source} ·{" "}
-                  {shown.data_provenance.bars_as_of}
-                </p>
-              )}
-              {!!shown.fills?.length && (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-sm">
-                    <thead>
-                      <tr>
-                        {(
-                          [
-                            "date",
-                            "symbol",
-                            "side",
-                            "quantity",
-                            "price",
-                            "fee",
-                          ] as const
-                        ).map((key) => (
-                          <th key={key} className="p-2">
-                            {t(`paper.${key}`)}
-                          </th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {shown.fills.map((f, i) => (
-                        <tr key={i} className="border-t border-border">
-                          <td className="p-2">{f.trade_date}</td>
-                          <td>{f.symbol}</td>
-                          <td>
-                            {t(f.side === "buy" ? "paper.buy" : "paper.sell")}
-                          </td>
-                          <td>{number(f.qty)}</td>
-                          <td>{number(f.price)}</td>
-                          <td>{number(f.fee)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
                 </div>
-              )}
-              {shown.rejected_orders?.map((r, i) => (
-                <p key={i} className="text-sm text-destructive">
-                  {r.symbol}: {r.reason_code}
+                <ReturnPeriods periods={account.report.periods} />
+                {gap && (
+                  <p role="status" className="text-sm text-muted-foreground">
+                    {gap.date} · {gap.reason === "invalid" ? t("portfolio.comparison.invalidClose")
+                      : gap.reason === "pending" ? t("portfolio.comparison.pending")
+                      : gap.reason === "nonpositive_base" ? t("paper.nonpositiveBase")
+                      : t("paper.excluded")}
+                  </p>
+                )}
+                {last?.dividend_receivable && latestBalance != null &&
+                  <DividendBalance data={last.dividend_receivable} base={account.base_currency} />}
+                {latestConfirmed && nav.length > 1 && (
+                  <MiniEquityChart
+                    data={nav.map((r) => ({
+                      time: r.date,
+                      equity: balance(r),
+                    }))}
+                    height={124}
+                    currency={account.base_currency}
+                  />
+                )}
+                <p className="text-muted-foreground">
+                  {latestBalance == null && latestConfirmed ? <>
+                    {t("paper.latestConfirmedNav")} · <bdi dir="ltr">{latestConfirmed.date} · {fmt(latestConfirmed.nav_base!)} {account.base_currency}</bdi>
+                  </> : <bdi>{last?.date ?? t("paper.pending")} · {account.base_currency}</bdi>}
+                </p>
+              </section>
+
+              {account.comparison && <Curve data={account.comparison} />}
+              {Object.entries(account.cash)
+                .filter(([ccy]) => ccy !== account.base_currency)
+                .map(([ccy, value]) => (
+                  <p key={ccy}>
+                    {t("paper.cash")} · {ccy} {fmt(value)}
+                  </p>
+                ))}
+              {account.fx_orders?.map((o) => (
+                <p key={o.id}>
+                  {o.from_ccy} → {o.to_ccy} · {o.status}
                 </p>
               ))}
-              {shown.warnings?.map((w, i) => (
-                <p key={i} className="text-xs text-muted-foreground">
-                  {w}
-                </p>
-              ))}
-            </section>
-          )}
-          {!!history.length && (
-            <section className={panel}>
-              <h2 className="font-semibold">
-                {t("paper.history")} ({currency})
-              </h2>
-              <div className="max-h-64 overflow-auto">
-                <table className="w-full text-sm">
+              <section className="overflow-auto">
+                <h2 className="font-semibold">{t("paper.positions")}</h2>
+                <table className={table}>
                   <thead>
                     <tr>
-                      <th className="text-left">{t("paper.date")}</th>
-                      <th className="text-right">{t("paper.nav")}</th>
+                      <th>{t("paper.symbol")}</th>
+                      <th>{t("paper.quantity")}</th>
+                      <th>{t("paper.cost")}</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {history
-                      .flatMap((h) => h.nav_series ?? [])
-                      .map((n) => (
-                        <tr key={n.date} className="border-t border-border">
-                          <td className="py-2">{n.date}</td>
-                          <td className="text-right">{number(n.nav)}</td>
-                        </tr>
-                      ))}
+                    {account.positions.map((p, i) => (
+                      <tr key={i}>
+                        <td>{p.symbol}</td>
+                        <td>{fmt(p.qty)}</td>
+                        <td>{fmt(p.avg_cost)}</td>
+                      </tr>
+                    ))}
                   </tbody>
                 </table>
-              </div>
-            </section>
+              </section>
+              <section className="overflow-auto">
+                <h2 className="font-semibold">{t("paper.orders")}</h2>
+                <table className={table}>
+                  <tbody>
+                    {account.orders.map((o) => (
+                      <tr key={o.id}>
+                        <td>{o.symbol}</td>
+                        <td>
+                          {t(o.side === "buy" ? "paper.buy" : "paper.sell")}
+                        </td>
+                        <td>{fmt(o.qty)}</td>
+                        <td>{o.reason_code || o.status}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </section>
+              <section className="overflow-auto">
+                <h2 className="font-semibold">{t("paper.fills")}</h2>
+                <table className={table}>
+                  <thead>
+                    <tr>
+                      {(
+                        [
+                          "date",
+                          "symbol",
+                          "side",
+                          "quantity",
+                          "price",
+                          "fee",
+                        ] as const
+                      ).map((k) => (
+                        <th key={k}>{t(`paper.${k}`)}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {account.fills.map((f) => (
+                      <tr key={f.id}>
+                        <td>{account.interval === "5m" && f.fill_instant ? new Date(f.fill_instant).toLocaleString() : f.session_date}</td>
+                        <td>{f.symbol}</td>
+                        <td>
+                          {t(f.side === "buy" ? "paper.buy" : "paper.sell")}
+                        </td>
+                        <td>{fmt(f.qty)}</td>
+                        <td>{fmt(f.price)}</td>
+                        <td>{fmt(f.fee)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </section>
+              <details>
+                <summary className="cursor-pointer font-semibold">
+                  {t("paper.history")}
+                </summary>
+                {nav
+                  .slice()
+                  .reverse()
+                  .map((r) => (
+                    <p
+                      className="flex justify-between border-b border-border py-2 tabular-nums"
+                      key={r.date}
+                    >
+                      <span>{r.date}</span>
+                      <span>
+                        {r.gap === "invalid" ? t("portfolio.comparison.invalidClose")
+                          : r.gap === "pending" ? t("portfolio.comparison.pending")
+                          : r.isolation_level === "legacy"
+                          ? t("paper.legacy")
+                          : r.hindsight || r.provisional
+                            ? t("paper.excluded")
+                            : ""}
+                      </span>
+                      {r.nav_base == null ? "—" : fmt(r.nav_base)}
+                    </p>
+                  ))}
+              </details>
+              <details>
+                <summary className="cursor-pointer font-semibold">
+                  {t("paper.events")}
+                </summary>
+                {account.events.map((e) => (
+                  <p className="border-b border-border py-2" key={e.id}>
+                    {e.instant.slice(0, 10)} · {e.code}
+                  </p>
+                ))}
+              </details>
+            </fieldset>
           )}
-        </main>
-      </div>
+        </>
+      )}
+    </main>
+  );
+}
+
+function ShadowAmounts({ group, currency }: {
+  group: NonNullable<CombinedComparison["attribution"]>["by_currency"][string];
+  currency: string;
+}) {
+  const { t } = useTranslation();
+  const rows = [
+    ["opening", t("portfolio.attribution.opening")],
+    ["transfers", t("portfolio.comparison.netTransfers")],
+    ["local_pnl", t("paper.localPnl")],
+    ["fx_effect", t("paper.fxEffect")],
+    ["closing", t("portfolio.attribution.closing")],
+  ] as const;
+  return (
+    <>
+    <table className={table}>
+      <thead><tr>
+        <th>{currency}</th><th>{t("paper.real")}</th><th>{t("paper.shadow")}</th>
+      </tr></thead>
+      <tbody>{rows.map(([key, label]) => (
+        <tr key={key}>
+          <th scope="row" className="whitespace-normal">{label}</th>
+          {(["real", "paper"] as const).map(side => (
+            <td key={side}><bdi dir="ltr">{fmt(group[side][key])}</bdi></td>
+          ))}
+        </tr>
+      ))}</tbody>
+    </table>
+    {group.equity_gap && <ExecutionComparison comparison={{ attribution: { ...group.equity_gap, currency } }} />}
+    </>
+  );
+}
+
+function CombinedAttribution({ data, currency }: {
+  data: NonNullable<CombinedComparison["attribution"]>;
+  currency: string;
+}) {
+  return (
+    <div className="mt-3 overflow-x-auto">
+      <ShadowAmounts group={data} currency={currency} />
+      {Object.entries(data.by_currency).map(([source, group]) => (
+        <details key={source} className="mt-2">
+          <summary className="cursor-pointer text-sm"><bdi dir="ltr">{source} → {currency}</bdi></summary>
+          <ShadowAmounts group={group} currency={currency} />
+        </details>
+      ))}
     </div>
+  );
+}
+
+function ShadowCoverage({ result, accounts }: { result: CombinedComparison; accounts: PaperSummary[] }) {
+  const { t } = useTranslation();
+  if (!result.accounts?.length) return null;
+  return <section className="mt-4 space-y-2 text-sm">
+    <h3 className="font-semibold">{t(result.through ? "paper.accountContributions" : "paper.accountCoverage")}</h3>
+    {result.accounts.map(row => {
+      const label = accounts.find(a => a.id === row.account_id)?.label;
+      const gap = row.reporting?.equity_gap?.gap;
+      const warning = row.reason ? t(shadowWarning(row.reason, row.evidence_break), { date: row.evidence_break?.date ?? "" }) : null;
+      const header = <>
+        <bdi className="font-medium">{label || row.account_id}</bdi> · {row.currency}
+        {gap != null && <span> · {t("paper.equityGap")} <bdi dir="ltr">{fmt(gap)} {result.currency}</bdi></span>}
+      </>;
+      return <div key={row.account_id} className="rounded-lg border p-3">
+        {row.reporting ? <details>
+          <summary className="cursor-pointer">{header}</summary>
+          <div className="mt-2 overflow-x-auto">
+            <p className="text-xs text-muted-foreground"><bdi>{result.anchor} → {result.through}</bdi></p>
+            <ShadowAmounts group={row.reporting} currency={result.currency} />
+            {row.native && <details className="mt-2">
+              <summary className="cursor-pointer font-medium">{row.currency}</summary>
+              <ShadowAmounts group={row.native} currency={row.currency} />
+            </details>}
+          </div>
+        </details> : header}
+        <p className="mt-1 text-xs text-muted-foreground">
+          {t("paper.accountCoverage")} · <bdi>{row.anchor} → {row.through ?? "—"}</bdi>
+          {row.stopped && <> · {t("paper.trackingEnded")}</>}
+        </p>
+        <ShadowEvidence data={row} />
+        {warning && <p className="mt-1 text-xs text-warning">{warning}</p>}
+      </div>;
+    })}
+  </section>;
+}
+
+function CombinedShadows({ accounts }: { accounts: PaperSummary[] }) {
+  const { t, i18n } = useTranslation();
+  const [ids, pick] = useState<string[]>([]);
+  const [ccy, base] = useState("USD");
+  const [pending, wait] = useState(false);
+  const [result, show] = useState<CombinedComparison>();
+  const [error, fail] = useState("");
+  const last = result?.curve[result.curve.length - 1];
+  return (
+    <details className="rounded-xl border border-border bg-card p-4">
+      <summary className="cursor-pointer font-medium">
+        {t("paper.combine")}
+      </summary>
+      <fieldset
+        disabled={pending}
+        className="mt-3 flex flex-wrap items-center gap-4"
+        onChange={() => {
+          show(undefined);
+          fail("");
+        }}
+      >
+        {accounts.map((a) => (
+          <label key={a.id}>
+            <input
+              type="checkbox"
+              checked={ids.includes(a.id)}
+              onChange={(e) =>
+                pick(
+                  e.target.checked
+                    ? [...ids, a.id]
+                    : ids.filter((i) => i !== a.id),
+                )
+              }
+            />{" "}
+            {a.label} · {a.base_currency}{a.interval === "5m" ? " · 5m" : ""}
+          </label>
+        ))}
+        <select
+          aria-label={t("portfolio.accounts.reportingCurrency")}
+          className={field + " w-auto"}
+          value={ccy}
+          onChange={(e) => base(e.target.value)}
+        >
+          {Object.values(currencies).map((c) => (
+            <option key={c}>{c}</option>
+          ))}
+        </select>
+        <button
+          className={primary}
+          disabled={ids.length < 2}
+          onClick={async () => {
+            wait(true);
+            fail("");
+            show(undefined);
+            try {
+              show(await combineShadows(ids, ccy));
+            } catch (e) {
+              fail((e as Error).message);
+            } finally {
+              wait(false);
+            }
+          }}
+        >
+          {t(pending ? "paper.working" : "paper.combine")}
+        </button>
+      </fieldset>
+      {error && <p role="alert">{error}</p>}
+      {result && last && (
+        <div className="mt-4 space-y-1 tabular-nums">
+          <p>
+            {result.anchor} → {last.date} · {result.currency}{" "}
+            {last.fx_date && <>
+              {t("paper.fxDates")} <bdi dir="ltr">
+                {result.attribution?.opening_fx_date && result.attribution.opening_fx_date + " → "}
+                {last.fx_date}
+              </bdi>
+            </>}
+          </p>
+          <p>
+            {t("paper.real")} {fmt(result.real_nav!)} ({shadowFigure(last.real, "return", i18n.language)}) ·{" "}
+            {t("paper.shadow")} {fmt(result.paper_nav!)} ({shadowFigure(last.paper, "return", i18n.language)})
+            · {t("paper.gap")} {shadowFigure(result.difference_pp, "pp", i18n.language)}
+          </p>
+          <ShadowPeriods data={result} />
+          {result.attribution && <CombinedAttribution data={result.attribution} currency={result.currency} />}
+        </div>
+      )}
+      {result && <ShadowCoverage result={result} accounts={accounts} />}
+      {result?.conflict ? (
+        <p role="alert">
+          {result.reason === "journal_conflicting_split" ? t("portfolio.attribution.conflictingSplit") : t("portfolio.attribution.conflictingMark")}{" "}
+          <bdi dir="ltr">{result.conflict.market.toUpperCase()} · {result.conflict.symbol} · {result.conflict.date}</bdi>
+        </p>
+      ) : result?.reason && (
+        <p>
+          {result.reason === "missing_fx"
+            ? t("paper.missingFx")
+            : result.reason === "unmatched_flow"
+              ? t("paper.unmatchedFlow")
+              : result.reason === "waiting_for_common_marks"
+                ? t("paper.waiting")
+                : result.reason === "nonpositive_base" ? t("paper.nonpositiveBase") : result.reason}
+        </p>
+      )}
+    </details>
   );
 }

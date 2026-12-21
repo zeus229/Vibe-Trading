@@ -8,6 +8,26 @@ async function loadApiModule() {
 
 describe("generated report download", () => {
   afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+  it("keeps the report digest on every lazy analysis and localizes stale results", async () => {
+    const fetch = vi.fn(async () => Response.json({ detail: "stale report" }, { status: 409 }));
+    vi.stubGlobal("fetch", fetch);
+    const { api, fetchRunSectorMap } = await loadApiModule();
+    const { default: i18n } = await import("@/i18n");
+    const scope = { report_sha256: "original" };
+    for (const read of [
+      () => api.getRunFactor("sample", scope),
+      () => api.getRunAttribution("sample", scope),
+      () => fetchRunSectorMap("sample", true, scope),
+    ]) {
+      await expect(read()).rejects.toMatchObject({ status: 409, message: i18n.t("projects.changedEvidence") });
+    }
+    expect(fetch.mock.calls.map(call => call[0])).toEqual([
+      "/runs/sample/factor?report_sha256=original",
+      "/runs/sample/attribution?report_sha256=original",
+      "/runs/sample/positions/sectors?report_sha256=original&refresh=1",
+    ]);
+  });
+
   it("downloads OOS equity CSV with bearer authentication", async () => {
     vi.stubGlobal("localStorage", { getItem: vi.fn((key) => key === "vibe_trading_api_auth_key" ? "research-key" : "en"), setItem: vi.fn(), removeItem: vi.fn() });
     const fetch = vi.fn().mockResolvedValue(new Response("return,equity\n0.01,101\n", { headers: { "content-type": "text/csv" } }));
@@ -95,6 +115,18 @@ describe("api request helper", () => {
     vi.resetModules();
   });
 
+  it("binds edits and deletes to the reviewed schedule revision", async () => {
+    const send = vi.fn()
+      .mockResolvedValueOnce(Response.json({}))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", send);
+    const { api } = await loadApiModule();
+    await api.updateScheduledRun("job", { title: "edited" }, "before");
+    await api.deleteScheduledRun("job", "after");
+    expect(send).toHaveBeenCalledWith(expect.stringMatching(/scheduled-runs\/job\?revision=before$/), expect.objectContaining({ method: "PATCH" }));
+    expect(send).toHaveBeenCalledWith(expect.stringMatching(/scheduled-runs\/job\?revision=after$/), expect.objectContaining({ method: "DELETE" }));
+  });
+
   it("rejects non-JSON responses with a descriptive error", async () => {
     vi.stubGlobal(
       "fetch",
@@ -148,7 +180,7 @@ describe("api request helper", () => {
       removeItem: vi.fn(),
     });
     const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({ labels: ["A", "B"], matrix: [[1, 0], [0, 1]] }), {
+      new Response(JSON.stringify({ correlation: { labels: ["A", "B"], matrix: [[1, 0], [0, 1]] } }), {
         status: 200,
         headers: { "content-type": "application/json" },
       }),
@@ -157,12 +189,11 @@ describe("api request helper", () => {
 
     const { api } = await loadApiModule();
 
-    await expect(api.getCorrelation("A,B", 90, "pearson")).resolves.toEqual({
-      labels: ["A", "B"],
-      matrix: [[1, 0], [0, 1]],
+    await expect(api.getCorrelationAnalysis("A,B", 90, "pearson", false)).resolves.toEqual({
+      correlation: { labels: ["A", "B"], matrix: [[1, 0], [0, 1]] },
     });
     expect(fetchMock).toHaveBeenCalledWith(
-      "/correlation?codes=A%2CB&days=90&method=pearson",
+      "/correlation/analysis?codes=A%2CB&days=90&method=pearson&include_regime=false",
       expect.objectContaining({
         headers: expect.objectContaining({ Authorization: "Bearer remote-test-key" }),
       }),
@@ -185,7 +216,7 @@ describe("api request helper", () => {
       params: {},
     };
     const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify(regime), {
+      new Response(JSON.stringify({ regime }), {
         status: 200,
         headers: { "content-type": "application/json" },
       }),
@@ -194,9 +225,9 @@ describe("api request helper", () => {
 
     const { api } = await loadApiModule();
 
-    await expect(api.getCorrelationRegime("A,B", 90)).resolves.toEqual(regime);
+    await expect(api.getCorrelationAnalysis("A,B", 90, "pearson", true)).resolves.toEqual({ regime });
     expect(fetchMock).toHaveBeenCalledWith(
-      "/correlation/regime?codes=A%2CB&days=90",
+      "/correlation/analysis?codes=A%2CB&days=90&method=pearson&include_regime=true",
       expect.objectContaining({
         headers: expect.objectContaining({ Authorization: "Bearer remote-test-key" }),
       }),
@@ -225,7 +256,7 @@ describe("api request helper", () => {
     await i18n.changeLanguage("en");
 
     expect(apiModule.AUTH_REQUIRED_MESSAGE).toBe("Add an API key in Settings.");
-    await expect(apiModule.api.getCorrelation("A,B", 90, "pearson")).rejects.toMatchObject({
+    await expect(apiModule.api.getCorrelationAnalysis("A,B", 90, "pearson", false)).rejects.toMatchObject({
       status: 401,
       message: "Add an API key in Settings.",
     } satisfies Partial<ApiError>);
@@ -304,5 +335,20 @@ describe("NIFTY 100 Alpha Zoo requests", () => {
     else await api.createAlphaCompare({ ...common, alpha_ids: ["alpha101_001", "alpha101_002"], sort: "ir" });
     expect(fetch).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`/alpha/${kind}$`)), expect.objectContaining({ method: "POST" }));
     expect(JSON.parse(fetch.mock.calls[0][1].body as string)).toMatchObject(common);
+  });
+});
+
+describe("Paper account directory", () => {
+  afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+  it("keeps older accounts accessible and rejects overlapping pages", async () => {
+    const page = Array.from({ length: 500 }, (_, i) => ({ id: String(i) }));
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json(page))
+      .mockResolvedValueOnce(Response.json([{ id: "older" }]))
+      .mockResolvedValueOnce(Response.json(page)).mockResolvedValueOnce(Response.json([page[499]]));
+    vi.stubGlobal("fetch", fetch);
+    const { paperApi } = await loadApiModule();
+    expect((await paperApi.list(true))[500].id).toBe("older");
+    expect(fetch.mock.calls[1][0]).toBe("/api/paper-accounts?include_hidden=true&limit=500&offset=500");
+    await expect(paperApi.list()).rejects.toThrow();
   });
 });

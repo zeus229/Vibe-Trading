@@ -1,9 +1,13 @@
 import { Suspense, lazy, type ComponentType } from "react";
 import { createBrowserRouter } from "react-router";
+import { useTranslation } from "react-i18next";
 import { Layout } from "@/components/layout/Layout";
 
 const Home = lazy(() => import("@/pages/Home").then((m) => ({ default: m.Home })));
 const Agent = lazy(() => import("@/pages/Agent").then((m) => ({ default: m.Agent })));
+const Desk = lazy(() => import("@/pages/Desk").then((m) => ({ default: m.Desk })));
+const DeskEdit = lazy(() => import("@/pages/DeskEdit").then((m) => ({ default: m.DeskEdit })));
+const DeskRun = lazy(() => import("@/pages/DeskRun").then((m) => ({ default: m.DeskRun })));
 const RunDetail = lazy(() =>
   import("@/pages/RunDetail").then((m) => ({ default: m.RunDetail })),
 );
@@ -23,8 +27,8 @@ const Scheduled = lazy(() =>
 const Reports = lazy(() =>
   import("@/pages/Reports").then((m) => ({ default: m.Reports })),
 );
-const ResearchArtifacts = lazy(() =>
-  import("@/pages/ResearchArtifacts").then((m) => ({ default: m.ResearchArtifacts })),
+const Projects = lazy(() =>
+  import("@/pages/Projects").then((m) => ({ default: m.Projects })),
 );
 const ResearchLab = lazy(() => import("@/pages/ResearchLab").then((m) => ({ default: m.ResearchLab })));
 const PaperTrading = lazy(() => import("@/pages/PaperTrading").then((m) => ({ default: m.PaperTrading })));
@@ -40,14 +44,12 @@ const AlphaZoo = lazy(() =>
 const OptionsLab = lazy(() =>
   import("@/pages/OptionsLab").then((m) => ({ default: m.OptionsLab })),
 );
-const PixelOffice = lazy(() =>
-  import("@/pages/PixelOffice").then((m) => ({ default: m.PixelOffice })),
-);
 
 function PageLoader() {
+  const { t } = useTranslation();
   return (
-    <div className="flex h-[60vh] items-center justify-center text-muted-foreground">
-      Loading…
+    <div role="status" className="flex h-[60vh] items-center justify-center text-muted-foreground">
+      {t("settings.loading")}
     </div>
   );
 }
@@ -67,11 +69,14 @@ export const router = createBrowserRouter([
       { path: "/", element: wrap(Agent) },
       { path: "/about", element: wrap(Home) },
       { path: "/agent", element: wrap(Agent) },
-      { path: "/pixel-office", element: wrap(PixelOffice) },
+      { path: "/desk", element: wrap(Desk) },
+      { path: "/desk/edit", element: wrap(DeskEdit) },
+      { path: "/desk/runs/:runId", element: wrap(DeskRun) },
       { path: "/runtime", element: wrap(Runtime) },
       { path: "/scheduled", element: wrap(Scheduled) },
       { path: "/reports", element: wrap(Reports) },
-      { path: "/research-artifacts", element: wrap(ResearchArtifacts) },
+      { path: "/projects", element: wrap(Projects) },
+      { path: "/projects/:projectId", element: wrap(Projects) },
       { path: "/research-lab", element: wrap(ResearchLab) },
       { path: "/paper-trading", element: wrap(PaperTrading) },
       { path: "/portfolio", element: wrap(Portfolio) },

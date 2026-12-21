@@ -1,7 +1,8 @@
+import { downloadBlob } from "@/lib/download";
 import { useTranslation } from 'react-i18next';
 import i18n from "@/i18n";
 import { useEffect, useRef, useState, useMemo, useCallback } from "react";
-import { useSearchParams } from "react-router";
+import { useLocation, useSearchParams } from "react-router";
 import { ArrowDown } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -11,6 +12,7 @@ import {
   type AgentMessageMeta,
 } from "@/stores/agent";
 import { useSessionsStore } from "@/stores/sessions";
+import { BackgroundTasks } from "@/components/chat/BackgroundTasks";
 import { useSSE } from "@/hooks/useSSE";
 import { useLlmUsageCounter } from "@/hooks/useLlmUsageCounter";
 import { ApiError, AUTH_REQUIRED_MESSAGE, api, isAuthRequiredError, isQueuedMessage, type GoalSnapshot, type MandateProposal, type MandateCommitted, type ScheduledResearchProposal, type LiveAction, type LiveHalted, type LLMSettings, type SessionModelSelection } from "@/lib/api";
@@ -32,8 +34,8 @@ import {
   extractUploadedAttachments,
 } from "@/lib/attachments";
 import { hasStoredMetrics, runCardFields } from "@/lib/runCards";
-import { buildChatPrompt, MAX_GOAL_CHARS, MAX_MESSAGE_CHARS, promptExceedsLimit, SWARM_PROMPT_PREFIX } from "@/lib/chatPrompt";
-import type { AgentMessage, SwarmRunStatus } from "@/types/agent";
+import { buildChatPrompt, MAX_GOAL_CHARS, MAX_MESSAGE_CHARS, promptExceedsLimit, deskPromptPrefix } from "@/lib/chatPrompt";
+import type { AgentMessage, DeskRunStatus } from "@/types/agent";
 import { QueuedInputs } from "@/components/chat/QueuedInputs";
 import { AgentAvatar } from "@/components/chat/AgentAvatar";
 import { WelcomeScreen } from "@/components/chat/WelcomeScreen";
@@ -42,10 +44,19 @@ import { ModelRuntimeBar } from "@/components/chat/ModelRuntimeBar";
 import { ThinkingTimeline } from "@/components/chat/ThinkingTimeline";
 import { ConversationTimeline } from "@/components/chat/ConversationTimeline";
 import { ActivityLine } from "@/components/chat/ActivityLine";
+import { ProjectAttachControl } from "@/components/chat/ProjectAttachControl";
+import {
+  ProjectAttachedLine,
+  parseProjectAttached,
+  projectChangesFromThread,
+  sameProjectChange,
+  type ProjectAttachedEvent,
+} from "@/components/chat/ProjectAttachedLine";
 import { LlmUsageCounter } from "@/components/chat/LlmUsageCounter";
 import { MandateProposalCard } from "@/components/chat/MandateProposalCard";
 import { ScheduledResearchProposalCard } from "@/components/chat/ScheduledResearchProposalCard";
-import { SwarmStatusCard } from "@/components/chat/SwarmStatusCard";
+import { DeskStatusCard } from "@/components/chat/DeskStatusCard";
+import { DeskLeadCard } from "@/components/desk/DeskLeadCard";
 import { PlanCard } from "@/components/chat/PlanCard";
 import { QuestionCard } from "@/components/chat/QuestionCard";
 import { ImageResult } from "@/components/chat/ImageResult";
@@ -54,6 +65,7 @@ import {
   type ComposerAttachment,
   type ComposerHandle,
 } from "@/components/chat/Composer";
+import { criterionCovered } from "@/lib/goal-criteria";
 import { GoalPanel } from "@/components/chat/GoalPanel";
 import {
   LiveActionChip,
@@ -61,26 +73,25 @@ import {
   type LiveRuntimePanelHandle,
 } from "@/components/chat/LiveRuntimePanel";
 import {
-  applySwarmEvent,
-  buildSwarmStatusFromRunDetail,
-  buildSwarmStatusFromStarted,
-  buildSwarmStatusFromToolResultPreview,
-  mergeSwarmRunUsage,
-  stopSwarmRun,
-} from "@/lib/swarmStatus";
+  applyDeskEvent,
+  buildDeskStatusFromStarted,
+  buildDeskStatusFromToolResultPreview,
+  mergeDeskRunUsage,
+  stopDeskRun,
+} from "@/lib/deskRunStatus";
+import { STATUS_TRANSLATION_KEYS } from "@/lib/deskRunI18n";
 import { readThread } from "@/pages/agentHydration";
 
 import { groupMessages, type MsgGroup } from "@/pages/agentTranscript";
 
 const act = () => useAgentStore.getState();
 
-function hydrateSwarmRunUsage(runId: string): void {
-  void api.getSwarmRun(runId).then((payload) => {
-    const current = act().swarmRuns[runId]
-      ?? buildSwarmStatusFromRunDetail(payload, runId);
-    if (!current) return;
-    act().upsertSwarmStatus(mergeSwarmRunUsage(current, payload));
-  }).catch(() => undefined);
+async function hydrateDeskRunDetail(runId: string): Promise<void> {
+  const payload = await api.getDeskRun(encodeURIComponent(runId)).catch(() => null);
+  act().updateDeskStatus(runId, (current) => {
+    const next = payload ? mergeDeskRunUsage(current, payload) : current;
+    return next.definitionLoading ? { ...next, definitionLoading: false } : next;
+  });
 }
 
 interface RuntimeIdentity {
@@ -118,9 +129,10 @@ function toDisplayPrompt(content: string): {
   if (extractedAttachments.filenames.length > 0) {
     meta.attachments = extractedAttachments.filenames.map((filename) => ({ filename }));
   }
-  if (display.startsWith(SWARM_PROMPT_PREFIX)) {
-    meta.swarmMode = true;
-    display = display.slice(SWARM_PROMPT_PREFIX.length);
+  const prefix = deskPromptPrefix(display);
+  if (prefix) {
+    meta.deskMode = true;
+    display = display.slice(prefix.length);
   }
   if (display.startsWith(GOAL_KICKOFF_PREFIX)) {
     meta.goalMode = true;
@@ -178,22 +190,29 @@ interface ScheduledProposalItem {
   timestamp: number;
   proposal: ScheduledResearchProposal;
 }
-type LiveItem = ProposalItem | ScheduledProposalItem | LiveActionItem;
+interface ProjectAttachedItem {
+  kind: "project_attached";
+  timestamp: number;
+  event: ProjectAttachedEvent;
+}
+type LiveItem = ProposalItem | ScheduledProposalItem | LiveActionItem | ProjectAttachedItem;
 
-function isCriterionStatusMet(status: string): boolean {
-  return !["", "pending", "open", "unsatisfied"].includes(status.toLowerCase());
+function projectAttachedKey(event: ProjectAttachedEvent): string {
+  return [event.turn_id ?? "", event.reason, event.from ?? "", event.to ?? ""].join(":");
+}
+
+/** One chat line per attach change, whether it arrived live, from history, or both. */
+function withProjectLines(items: LiveItem[], lines: Array<{ timestamp: number; event: ProjectAttachedEvent }>): LiveItem[] {
+  const added = lines.filter((line) => !items.some(
+    (item) => item.kind === "project_attached" && sameProjectChange(item.event, line.event),
+  ));
+  return added.length
+    ? [...items, ...added.map((line): LiveItem => ({ kind: "project_attached", ...line }))]
+    : items;
 }
 
 function isTerminalGoalStatus(status: string): boolean {
   return ["complete", "cancelled", "blocked", "superseded", "usage_limited"].includes(status);
-}
-
-function criterionEvidenceCount(snapshot: GoalSnapshot, criterionId: string): number {
-  return snapshot.evidence.filter((item) => item.criterion_id === criterionId).length;
-}
-
-function criterionCovered(snapshot: GoalSnapshot, criterion: GoalSnapshot["criteria"][number]): boolean {
-  return isCriterionStatusMet(criterion.status) || criterionEvidenceCount(snapshot, criterion.criterion_id) > 0;
 }
 
 function goalKickoffPrompt(objective: string): string {
@@ -220,6 +239,14 @@ export function Agent() {
   const [searchParams, setSearchParams] = useSearchParams();
   const listRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<ComposerHandle>(null);
+  const paperLocation = useLocation();
+  const paperDraftKey = useRef<string | null>(null);
+  useEffect(() => {
+    const draft = paperLocation.state?.paperDraft;
+    if (typeof draft !== "string" || paperDraftKey.current === paperLocation.key) return;
+    paperDraftKey.current = paperLocation.key;
+    composerRef.current?.fill(draft);
+  }, [paperLocation]);
   const liveRuntimeRef = useRef<LiveRuntimePanelHandle>(null);
   const goalOpenRequestRef = useRef(0);
   const sseSessionRef = useRef<string | null>(null);
@@ -236,8 +263,8 @@ export function Agent() {
   const pendingTextRef = useRef("");
   const pendingReasoningRef = useRef<boolean | null>(null);
   const streamFlushTimerRef = useRef(0);
-  const pendingSwarmEventsRef = useRef<Map<string, unknown[]>>(new Map());
-  const swarmRafRef = useRef(0);
+  const pendingDeskEventsRef = useRef<Map<string, unknown[]>>(new Map());
+  const deskRafRef = useRef(0);
   const replayAttemptSeenRef = useRef(false);
   const replayCheckTimerRef = useRef(0);
   const smoothScrollingRef = useRef(false);
@@ -249,12 +276,14 @@ export function Agent() {
      before this stream connected), so a replayed one changes nothing. */
   const settledTurnsRef = useRef<Set<string>>(new Set());
 
-  const [swarmPreset, setSwarmPreset] = useState<{ name: string; title: string } | null>(null);
+  const [deskMode, setDeskMode] = useState(false);
   const [goalComposerActive, setGoalComposerActive] = useState(false);
   const [goalSnapshot, setGoalSnapshot] = useState<GoalSnapshot | null>(null);
 
   /* Connector runtime channel state (SPEC Consent §1/§4/§5) */
   const [liveItems, setLiveItems] = useState<LiveItem[]>([]);
+  // Bumped when the stream reports an attach change, so the project control refetches.
+  const [projectRefresh, setProjectRefresh] = useState(0);
   const [visibleRowCount, setVisibleRowCount] = useState(TIMELINE_WINDOW_SIZE);
   const visibleRowsSessionRef = useRef<string | null>(null);
   const [llmSettings, setLlmSettings] = useState<LLMSettings | null>(null);
@@ -268,11 +297,12 @@ export function Agent() {
   const sessionId = useAgentStore(s => s.sessionId);
   const activity = useAgentStore(s => s.activity);
   const reasoningTail = useAgentStore(s => s.reasoningTail);
-  const swarmRuns = useAgentStore(s => s.swarmRuns);
+  const deskRuns = useAgentStore(s => s.deskRuns);
   const sessionLoading = useAgentStore(s => s.sessionLoading);
   const queuedInputs = useAgentStore(s => s.thread.queued);
   const previousStatusRef = useRef(status);
 
+  const [taskRevision, refreshTasks] = useState(0);
   const { connect, disconnect, onStatusChange } = useSSE();
 
   /* Live token totals for the in-flight attempt, fed by `llm_usage` events. */
@@ -478,6 +508,7 @@ export function Agent() {
     onStatusChange((s) => {
       act().setSseStatus(s);
       if (s === "connected") {
+        refreshTasks(n => n + 1);
         const connectedSid = sseSessionRef.current;
         window.clearTimeout(replayCheckTimerRef.current);
         replayCheckTimerRef.current = window.setTimeout(() => {
@@ -536,8 +567,9 @@ export function Agent() {
       ]);
       if (genRef.current !== gen) return false;
       const previewIds = new Set<string>();
+      const starts = new Map(thread.items.filter(item => item.type === "turn_start").map(item => [item.turn_id, item]));
       for (const item of thread.items) {
-        if (item.type !== "turn_end") continue;
+        if (item.type !== "turn_end" || starts.get(item.turn_id)?.origin === "background") continue;
         const runId = item.display?.run_id || runIdFromDir(item.run_dir);
         if (runId) previewIds.add(runId);
       }
@@ -545,6 +577,7 @@ export function Agent() {
         [...previewIds].map(async (runId) => [runId, await api.getRunPreview(runId).catch(() => null)] as const),
       );
       const previews = new Map(previewEntries);
+      const projectLines = projectChangesFromThread(thread.items);
       let latestRuntimeIdentity: RuntimeIdentity | null = null;
       for (const item of thread.items) {
         if (item.type === "turn_start" && (item.provider || item.model)) {
@@ -571,7 +604,7 @@ export function Agent() {
             ? { metrics: item.display!.metrics } : runCardFields(previews.get(runId) ?? null);
           if (turnMeta.card && !turnMeta.card.equityCurve) turnMeta.card.equityCurve = [];
         }
-        const start = thread.items.find((candidate) => candidate.type === "turn_start" && candidate.turn_id === item.turn_id);
+        const start = starts.get(item.turn_id);
         if (start?.ts) turnMeta.startedAt = start.ts * 1000;
         historyMeta[item.turn_id] = turnMeta;
       }
@@ -584,6 +617,18 @@ export function Agent() {
         return { turnMeta };
       });
       act().updateThread((view) => mergeThreadPage(view, thread, Date.now()));
+      void Promise.resolve().then(() => api.desk.runs(sid)).then((runs) => {
+        if (genRef.current !== gen) return;
+        for (const run of runs.slice().reverse()) {
+          if (!run.lead || act().deskRuns[run.id]) continue;
+          const card = buildDeskStatusFromStarted({
+            run_id: run.id, kind: "desk", display_name: run.lead.title,
+            preset: run.definition_id, status: run.status, created_at: run.created_at,
+          });
+          if (card) act().upsertDeskStatus({ ...card, deskLead: true });
+        }
+      }).catch(() => {});
+      if (projectLines.length) setLiveItems((items) => withProjectLines(items, projectLines));
       if (pending) {
         act().updateThread((view) => withPendingInputs(view, pending.items ?? []));
       }
@@ -716,19 +761,6 @@ export function Agent() {
     const applyItem = (eventType: string, data: Record<string, unknown>, streamed = "") => {
       act().updateThread((view) => applyThreadEvent(view, eventType, data, Date.now(), streamed));
     };
-    const shadowIdOf = (turnId: string): string | undefined => {
-      for (const entry of act().thread.entries) {
-        if (
-          entry.turnId !== turnId
-          || entry.type !== "tool_result"
-          || entry.item.name !== "render_shadow_report"
-          || entry.item.status !== "ok"
-        ) continue;
-        const match = contentText(entry.item.content).match(/"shadow_id"\s*:\s*"(shadow_[A-Za-z0-9_]+)"/);
-        if (match) return match[1];
-      }
-      return undefined;
-    };
     const userMessageCount = () => act().messages.filter((message) => message.type === "user").length;
 
     const onItem = (eventType: "item.started" | "item.delta" | "item.completed") => (d: Record<string, unknown>) => {
@@ -822,11 +854,12 @@ export function Agent() {
           String(item.name || ""),
           { status: kind === "tool.completed" ? "ok" : "error" },
         );
-        if (item.name === "run_swarm") {
-          const fallback = buildSwarmStatusFromToolResultPreview(contentText(item.content));
-          if (fallback && !act().swarmRuns[fallback.runId]) {
-            act().upsertSwarmStatus(fallback);
-            hydrateSwarmRunUsage(fallback.runId);
+        if (item.name === "run_swarm" || item.name === "run_desk") {
+          const fallback = buildDeskStatusFromToolResultPreview(contentText(item.content));
+          if (fallback && !act().deskRuns[fallback.runId]) {
+            const deskLead = fallback.deskLead || item.name === "run_desk";
+            act().upsertDeskStatus({ ...fallback, deskLead });
+            if (!deskLead) void hydrateDeskRunDetail(fallback.runId);
           }
         }
       }
@@ -861,15 +894,14 @@ export function Agent() {
         });
       }
       endTurnHere(turnId);
-      if (userMessageCount() === 1 && eventType === "run.completed") {
+      const reporting = act().thread.entries.some(entry =>
+        entry.turnId === turnId && entry.type === "turn_start" && entry.item.origin === "background");
+      if (!reporting && userMessageCount() === 1 && eventType === "run.completed") {
         api.autoTitleSession(sid).then(() => useSessionsStore.getState().refresh()).catch(() => {});
       }
-      const shadowId = shadowIdOf(turnId);
-      if (runId) {
+      if (runId && !reporting) {
         const card = runCardFields(await api.getRunPreview(runId).catch(() => null));
-        if (card || shadowId) act().setTurnMeta(turnId, { card: { ...card, shadowId } });
-      } else if (shadowId) {
-        act().setTurnMeta(turnId, { card: { shadowId } });
+        if (card && act().sessionId === sid) act().setTurnMeta(turnId, { card });
       }
       scrollToBottom();
     };
@@ -887,6 +919,17 @@ export function Agent() {
       "item.delta": onItem("item.delta"),
       "item.completed": onItem("item.completed"),
 
+      "background.started": () => refreshTasks(n => n + 1),
+      "background.completed": async (d) => {
+        refreshTasks(n => n + 1);
+        // The initial turn may have closed before the backtest wrote its artifacts.
+        if (d.tool !== "backtest" || d.status !== "completed" || act().sessionId !== sid) return;
+        const turnId = String(d.attempt_id || "");
+        const runId = act().turnMeta[turnId]?.runId;
+        if (!runId) return;
+        const card = runCardFields(await api.getRunPreview(runId).catch(() => null));
+        if (card && act().sessionId === sid) act().setTurnMeta(turnId, { card });
+      },
       "run.started": (d) => {
         touch();
         replayAttemptSeenRef.current = true;
@@ -911,9 +954,18 @@ export function Agent() {
       "swarm.started": (d) => {
         touch();
         replayAttemptSeenRef.current = true;
-        const status = buildSwarmStatusFromStarted(d);
+        const status = buildDeskStatusFromStarted(d);
         if (!status) return;
-        act().upsertSwarmStatus(status);
+        const definitionLoading = status.kind === "desk" && status.revision === undefined;
+        act().upsertDeskStatus(definitionLoading ? { ...status, definitionLoading } : status);
+        if (definitionLoading) void hydrateDeskRunDetail(status.runId);
+        scrollToBottom();
+      },
+
+      "desk.started": (d) => {
+        const card = buildDeskStatusFromStarted({ ...d, kind: "desk", display_name: d.title });
+        if (!card || act().sessionId !== sid || act().deskRuns[card.runId]) return;
+        act().upsertDeskStatus({ ...card, deskLead: true });
         scrollToBottom();
       },
 
@@ -924,19 +976,19 @@ export function Agent() {
         const runId = String(d.run_id || "");
         const event = d.event;
         if (!runId || !event) return;
-        const pending = pendingSwarmEventsRef.current.get(runId) ?? [];
+        const pending = pendingDeskEventsRef.current.get(runId) ?? [];
         pending.push(event);
-        pendingSwarmEventsRef.current.set(runId, pending);
-        if (swarmRafRef.current) return;
-        swarmRafRef.current = requestAnimationFrame(() => {
-          swarmRafRef.current = 0;
-          const batches = pendingSwarmEventsRef.current;
-          pendingSwarmEventsRef.current = new Map();
+        pendingDeskEventsRef.current.set(runId, pending);
+        if (deskRafRef.current) return;
+        deskRafRef.current = requestAnimationFrame(() => {
+          deskRafRef.current = 0;
+          const batches = pendingDeskEventsRef.current;
+          pendingDeskEventsRef.current = new Map();
           const store = act();
           for (const [pendingRunId, events] of batches) {
-            store.updateSwarmStatus(pendingRunId, (current) => (
-              events.reduce<SwarmRunStatus>(
-                (next, pendingEvent) => applySwarmEvent(next, pendingEvent),
+            store.updateDeskStatus(pendingRunId, (current) => (
+              events.reduce<DeskRunStatus>(
+                (next, pendingEvent) => applyDeskEvent(next, pendingEvent),
                 current,
               )
             ));
@@ -1027,6 +1079,22 @@ export function Agent() {
         setLiveItems((items) => [...items, { kind: "live_action", timestamp: Date.now(), action }]);
         liveRuntimeRef.current?.handleLiveAction(action);
         scrollToBottom();
+      },
+
+      "project.attached": (d) => {
+        touch();
+        const event = parseProjectAttached(d);
+        if (!event) return;
+        // Sort the line right after the tool result the frame follows.
+        const last = act().messages.reduce((latest, message) => Math.max(latest, message.timestamp), 0);
+        setLiveItems((items) => withProjectLines(items, [{ timestamp: last ? last + 0.5 : Date.now(), event }]));
+        setProjectRefresh((value) => value + 1);
+        scrollToBottom();
+      },
+
+      "session.project": () => {
+        touch();
+        setProjectRefresh((value) => value + 1);
       },
 
       heartbeat: () => {},
@@ -1137,8 +1205,8 @@ export function Agent() {
     doDisconnect();
     cancelAnimationFrame(progressRafRef.current);
     pendingProgressRef.current.clear();
-    cancelAnimationFrame(swarmRafRef.current);
-    pendingSwarmEventsRef.current.clear();
+    cancelAnimationFrame(deskRafRef.current);
+    pendingDeskEventsRef.current.clear();
     cancelAnimationFrame(rafRef.current);
     window.clearTimeout(smoothScrollTimerRef.current);
     window.clearTimeout(replayCheckTimerRef.current);
@@ -1223,13 +1291,13 @@ export function Agent() {
   ) => {
     const sid = act().sessionId;
     if (!sid) return;
-    const finalPrompt = buildChatPrompt(prompt, attachments, Boolean(swarmPreset));
+    const finalPrompt = buildChatPrompt(prompt, attachments, deskMode);
     if (promptExceedsLimit(finalPrompt, MAX_MESSAGE_CHARS)) {
       toast.error(t('agent.messageTooLong', { limit: MAX_MESSAGE_CHARS.toLocaleString() }));
       composerRef.current?.fill(prompt);
       return;
     }
-    if (swarmPreset) setSwarmPreset(null);
+    if (deskMode) setDeskMode(false);
     try {
       const sent = await api.sendMessage(sid, finalPrompt);
       if (isQueuedMessage(sent)) {
@@ -1254,7 +1322,7 @@ export function Agent() {
       toast.error(message);
       composerRef.current?.fill(prompt);
     }
-  }, [forceScrollToBottom, swarmPreset, t]);
+  }, [forceScrollToBottom, deskMode, t]);
 
   const runPrompt = useCallback(async (
     prompt: string,
@@ -1265,7 +1333,7 @@ export function Agent() {
       if (!goalComposerActive) void queuePrompt(prompt, attachments);
       return;
     }
-    const finalPrompt = buildChatPrompt(prompt, attachments, Boolean(swarmPreset));
+    const finalPrompt = buildChatPrompt(prompt, attachments, deskMode);
     const limit = goalComposerActive ? MAX_GOAL_CHARS : MAX_MESSAGE_CHARS;
     if (promptExceedsLimit(goalComposerActive ? prompt : finalPrompt, limit)) {
       toast.error(t('agent.messageTooLong', { limit: limit.toLocaleString() }));
@@ -1308,9 +1376,9 @@ export function Agent() {
     const messageMeta: AgentMessageMeta = { ...displayPrompt.meta };
 
     // Swarm mode: let agent auto-select the right preset
-    if (swarmPreset) {
-      messageMeta.swarmMode = true;
-      setSwarmPreset(null);
+    if (deskMode) {
+      messageMeta.deskMode = true;
+      setDeskMode(false);
     }
 
     if (attachments.length > 0) {
@@ -1359,7 +1427,7 @@ export function Agent() {
     sendTurn,
     setSearchParams,
     status,
-    swarmPreset,
+    deskMode,
     t,
   ]);
 
@@ -1374,16 +1442,16 @@ export function Agent() {
     }
     try {
       const result = await api.cancelSession(sessionId);
-      // Cancelling the session only stops the ReAct loop; a swarm tool call that
-      // already returned keeps its workers running. Tell the swarm endpoint too
+      // Cancelling the session only stops the ReAct loop; a Desk tool call that
+      // already returned keeps its workers running. Tell the Desk endpoint too
       // and settle the cards locally, so the user sees "cancelled" immediately
       // instead of a card that stays "running" until the last worker notices.
-      const activeSwarmRuns = Object.values(swarmRuns).filter(
-        (run) => run.status === "pending" || run.status === "running",
+      const activeDeskRuns = Object.values(deskRuns).filter(
+        (run) => !run.deskLead && (run.status === "pending" || run.status === "running"),
       );
-      for (const run of activeSwarmRuns) {
-        act().updateSwarmStatus(run.runId, stopSwarmRun);
-        void api.cancelSwarmRun(run.runId).catch(() => {
+      for (const run of activeDeskRuns) {
+        act().updateDeskStatus(run.runId, stopDeskRun);
+        void api.cancelDeskRun(run.runId).catch(() => {
           // Already finished or unknown to this runtime — the local status is
           // what the card shows either way.
         });
@@ -1401,7 +1469,7 @@ export function Agent() {
       // streaming status so a failed cancel request does not strand the turn.
       toast.error(t('agent.cancelFailed'));
     }
-  }, [endLiveTurn, sessionId, swarmRuns, t]);
+  }, [endLiveTurn, sessionId, deskRuns, t]);
 
   useEffect(() => {
     if (status !== "streaming") return;
@@ -1488,7 +1556,7 @@ export function Agent() {
   }, []);
 
   const handleStartGoal = useCallback(() => {
-    setSwarmPreset(null);
+    setDeskMode(false);
     setGoalComposerActive(true);
   }, []);
 
@@ -1496,13 +1564,13 @@ export function Agent() {
     setGoalComposerActive(false);
   }, []);
 
-  const handleStartSwarm = useCallback(() => {
+  const handleStartDesk = useCallback(() => {
     setGoalComposerActive(false);
-    setSwarmPreset({ name: "auto", title: "Agent Swarm" });
+    setDeskMode(true);
   }, []);
 
-  const handleCancelSwarm = useCallback(() => {
-    setSwarmPreset(null);
+  const handleCancelDesk = useCallback(() => {
+    setDeskMode(false);
   }, []);
 
   const handleExport = useCallback(() => {
@@ -1521,20 +1589,21 @@ export function Agent() {
       } else if (msg.type === "tool_call") {
         lines.push(`> Tool call: ${msg.tool || "unknown"}`, ``);
       } else if (msg.type === "swarm_status") {
-        const swarmStatus = msg.swarmRunId ? swarmRuns[msg.swarmRunId] : msg.swarmStatus;
-        lines.push(`> Swarm status: ${swarmStatus?.preset || "swarm"} ${swarmStatus?.status || ""}`, ``);
+        const deskStatus = msg.deskRunId ? deskRuns[msg.deskRunId] : msg.deskStatus;
+        const preset = deskStatus?.preset;
+        const summary = [
+          t("desk.title"),
+          preset !== "swarm" ? preset : undefined,
+          deskStatus && t(STATUS_TRANSLATION_KEYS[deskStatus.status]),
+        ].filter(Boolean).join(" · ");
+        lines.push(`> ${summary}`, ``);
       } else if (msg.type === "run_complete") {
         lines.push(`> Backtest complete: ${msg.runId || ""}`, ``);
       }
     }
     const blob = new Blob([lines.join("\n")], { type: "text/markdown;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `chat_${new Date().toISOString().slice(0, 10)}.md`;
-    a.click();
-    URL.revokeObjectURL(url);
-  }, [messages, swarmRuns]);
+    downloadBlob(blob, `chat_${new Date().toISOString().slice(0, 10)}.md`);
+  }, [messages, deskRuns, t]);
 
   const groups = useMemo(() => groupMessages(messages), [messages]);
   const hasCompletedTurn = useMemo(() => {
@@ -1572,7 +1641,9 @@ export function Agent() {
         ? `${sessionId ?? "draft"}_lp_${item.proposal.proposal_id}`
         : item.kind === "scheduled_proposal"
           ? `${sessionId ?? "draft"}_srp_${item.proposal.proposal_id}`
-          : `${sessionId ?? "draft"}_la_${item.action.audit_id || item.timestamp}`;
+          : item.kind === "project_attached"
+            ? `${sessionId ?? "draft"}_pa_${projectAttachedKey(item.event)}_${item.timestamp}`
+            : `${sessionId ?? "draft"}_la_${item.action.audit_id || item.timestamp}`;
       rows.push({ sort: item.timestamp, render: "live", item, key });
     }
     return rows.sort((a, b) => a.sort - b.sort);
@@ -1619,7 +1690,8 @@ export function Agent() {
         onClearSelection={clearSessionModel}
       />
       {sessionId && (
-        <div className="flex justify-end border-b border-border/40 px-6 py-1">
+        <div className="flex items-center justify-between gap-3 border-b border-border/40 px-6 py-1">
+          <ProjectAttachControl sessionId={sessionId} refreshKey={projectRefresh} />
           <button
             type="button"
             onClick={() => void compactSession()}
@@ -1707,6 +1779,13 @@ export function Agent() {
                   </div>
                 );
               }
+              if (row.item.kind === "project_attached") {
+                return (
+                  <div key={row.key} className={shouldAnimate ? "msg-enter" : undefined}>
+                    <ProjectAttachedLine event={row.item.event} />
+                  </div>
+                );
+              }
               return (
                 <div key={row.key} className={shouldAnimate ? "msg-enter" : undefined}>
                   <LiveActionChip action={row.item.action} />
@@ -1748,20 +1827,22 @@ export function Agent() {
                 </div>
               );
             }
-            const swarmStatus = g.msg.swarmRunId
-              ? swarmRuns[g.msg.swarmRunId] ?? g.msg.swarmStatus
-              : g.msg.swarmStatus;
+            const deskStatus = g.msg.deskRunId
+              ? deskRuns[g.msg.deskRunId] ?? g.msg.deskStatus
+              : g.msg.deskStatus;
             if (g.msg.type === "plan" && g.msg.plan) return <div key={row.key} data-msg-idx={g.msgIdx}><PlanCard steps={g.msg.plan.steps} /></div>;
             if (g.msg.type === "question" && g.msg.question) return <div key={row.key} data-msg-idx={g.msgIdx}><QuestionCard questionId={g.msg.question.question_id} prompt={g.msg.question.prompt} options={g.msg.question.options} allowFreeText={g.msg.question.allow_free_text} onAnswer={submitComposerPrompt} /></div>;
             if (g.msg.type === "image" && g.msg.images) return <div key={row.key} data-msg-idx={g.msgIdx}><ImageResult images={g.msg.images} /></div>;
-            if (g.msg.type === "swarm_status" && swarmStatus) {
+            if (g.msg.type === "swarm_status" && deskStatus) {
               return (
                 <div
                   key={row.key}
                   data-msg-idx={g.msgIdx}
                   className={shouldAnimate ? "msg-enter" : undefined}
                 >
-                  <SwarmStatusCard status={swarmStatus} />
+                  {deskStatus.deskLead
+                    ? <DeskLeadCard runId={deskStatus.runId} title={deskStatus.display_name} />
+                    : <DeskStatusCard status={deskStatus} />}
                 </div>
               );
             }
@@ -1771,6 +1852,7 @@ export function Agent() {
                 data-msg-idx={g.msgIdx}
                 className={shouldAnimate ? "msg-enter" : undefined}
               >
+                {g.msg.meta?.background && <p className="mb-2 text-xs font-medium text-muted-foreground">{t("agent.taskResult")}</p>}
                 <MessageBubble msg={g.msg} onRetry={g.msg.type === "error" ? handleRetry : undefined} />
                 {g.msg.type === "answer" && g.msg.meta?.turnId && (
                   <button
@@ -1828,11 +1910,13 @@ export function Agent() {
         data-agent-composer
         className="border-t p-4 bg-background/80 backdrop-blur-sm"
       >
+        {sessionId && <BackgroundTasks key={sessionId} sid={sessionId} revision={taskRevision} />}
         <div className="max-w-3xl mx-auto">
           <LiveRuntimePanel
             ref={liveRuntimeRef}
             sessionId={sessionId}
-            hasLiveItems={liveItems.length > 0}
+            // Project lines are research context, not live-trading activity.
+            hasLiveItems={liveItems.some((item) => item.kind !== "project_attached")}
           >
             <Composer
               ref={composerRef}
@@ -1843,7 +1927,7 @@ export function Agent() {
               showExport={sessionId != null}
               canExport={messages.length > 0}
               goalComposerActive={goalComposerActive}
-              swarmPreset={swarmPreset}
+              deskMode={deskMode}
               panels={
                 goalSnapshot && !goalComposerActive ? (
                   <GoalPanel
@@ -1862,8 +1946,8 @@ export function Agent() {
               onExport={handleExport}
               onStartGoal={handleStartGoal}
               onCancelGoal={handleCancelGoalComposer}
-              onStartSwarm={handleStartSwarm}
-              onCancelSwarm={handleCancelSwarm}
+              onStartDesk={handleStartDesk}
+              onCancelDesk={handleCancelDesk}
             />
           </LiveRuntimePanel>
         </div>
