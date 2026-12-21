@@ -3497,6 +3497,22 @@
       "nativeOnly": "No hay histórico en {{currency}}. Estas instantáneas están valuadas en {{currencies}} y no guardan un tipo de cambio.",
       "mixed": "Las instantáneas que mezclan monedas sin tipo de cambio no tienen un total único y quedan como huecos."
     },
+    "sourceHistory": {
+      "title": "Cierres diarios registrados por {{source}}",
+      "hint": "Valores de cierre tal como los registra la fuente. Incluyen ingresos y retiros: no es un rendimiento ni un TWR. Vibe no los guarda ni los recalcula, y van separados de sus propias instantáneas, más abajo.",
+      "converted": "{{currency}} ({{method}})",
+      "gap": "Sin valor registrado para esta rueda",
+      "basis": {
+        "observed": "Cierre observado",
+        "reconciled": "Conciliado",
+        "estimated": "Estimado"
+      },
+      "error": "Histórico de la fuente no disponible: {{error}}",
+      "empty": "La fuente todavía no tiene cierres registrados",
+      "currency": "Moneda",
+      "coverage": "{{count}} cierres del {{from}} al {{to}}, {{gaps}} ruedas sin valor",
+      "partial": "{{count}} cierres no tienen valor en {{currency}}"
+    },
     "credentials": {
       "title": "Conexiones y credenciales",
       "readOnlyProfile": "Perfil de solo lectura",

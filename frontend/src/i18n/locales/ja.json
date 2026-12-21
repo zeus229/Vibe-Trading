@@ -3497,6 +3497,22 @@
       "nativeOnly": "{{currency}} の履歴はありません。これらのスナップショットは {{currencies}} 建てで、為替レートを含みません。",
       "mixed": "為替レートなしで複数通貨が混在するスナップショットは合計を出せないため、空白で表示します。"
     },
+    "sourceHistory": {
+      "title": "{{source}} が記録した日次終値",
+      "hint": "ソースが記録した日末の評価額です。入出金を含むため、リターンや TWR ではありません。Vibe はこれを保存も再計算もせず、下の Vibe 自身のスナップショットとは分けて表示します。",
+      "converted": "{{currency}}（{{method}}）",
+      "gap": "この取引日の値は記録されていません",
+      "basis": {
+        "observed": "観測された終値",
+        "reconciled": "照合済み",
+        "estimated": "推定"
+      },
+      "error": "ソースの履歴を取得できません：{{error}}",
+      "empty": "ソースにはまだ終値の記録がありません",
+      "currency": "通貨",
+      "coverage": "{{from}} から {{to}} までの終値 {{count}} 件、値のない取引日 {{gaps}} 日",
+      "partial": "{{count}} 件の終値に {{currency}} の値がありません"
+    },
     "credentials": {
       "title": "接続と認証情報",
       "readOnlyProfile": "読み取り専用プロファイル",

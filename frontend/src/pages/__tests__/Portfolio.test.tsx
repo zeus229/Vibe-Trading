@@ -28,6 +28,7 @@ vi.mock("@/lib/api", async () => {
       checkConnection: vi.fn(),
       deleteConnection: vi.fn(),
       getPortfolioHistory: vi.fn(),
+      getPortfolioExternalHistory: vi.fn(),
       downloadPortfolioCsv: vi.fn(),
     },
   };
@@ -48,6 +49,7 @@ const mocked = api as unknown as {
   checkConnection: ReturnType<typeof vi.fn>;
   deleteConnection: ReturnType<typeof vi.fn>;
   getPortfolioHistory: ReturnType<typeof vi.fn>;
+  getPortfolioExternalHistory: ReturnType<typeof vi.fn>;
   downloadPortfolioCsv: ReturnType<typeof vi.fn>;
 };
 
@@ -393,6 +395,7 @@ describe("Portfolio page", () => {
       ? { accounts: [], paper_status: "ok" } : { status: "unavailable" });
     mocked.getPortfolio.mockResolvedValue({ status: "ok", snapshot });
     mocked.getPortfolioHistory.mockResolvedValue({ status: "ok", history: [] });
+    mocked.getPortfolioExternalHistory.mockResolvedValue({ status: "ok", series: [] });
     mocked.getPortfolioSettings.mockResolvedValue(portfolioConfiguration);
     mocked.updatePortfolioSettings.mockResolvedValue(portfolioConfiguration);
     mocked.refreshPortfolio.mockResolvedValue({ status: "ok", snapshot });
@@ -998,6 +1001,42 @@ describe("Portfolio page", () => {
       expect(screen.getByText(i18n.t("portfolio.history.nativeHint", { currency }))).toBeVisible();
       expect(screen.getByText(i18n.t("portfolio.history.mixed"))).toBeVisible();
     } finally { width.mockRestore(); }
+  });
+
+  it("draws a source's recorded closes apart from Vibe snapshots, with gaps and its own currencies", async () => {
+    const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(640);
+    mocked.getPortfolioExternalHistory.mockResolvedValue({ status: "ok", series: [{
+      source_id: "clp", label: "Local broker", profile_id: "clp-live", status: "ok", native_currency: "CLP",
+      currencies: { CLP: { role: "native" }, USD: { role: "converted", method: "Source rate" } },
+      points: [
+        { date: "2026-03-02", values: { CLP: 1000, USD: 1.1 }, basis: "estimated", quality: "rebuilt" },
+        { date: "2026-03-05", values: { CLP: 1200 }, basis: "observed", quality: "broker_close" },
+      ],
+      gaps: ["2026-03-03"],
+    }] });
+    try {
+      render(<Portfolio />);
+      expect(await screen.findByText(i18n.t("portfolio.sourceHistory.title", { source: "Local broker" }))).toBeVisible();
+      const closes = () => chartOptions.mock.calls.map(([option]) => option).filter(option => option.dataZoom).at(-1);
+      await waitFor(() => expect(closes()).toBeTruthy());
+      expect(closes().xAxis.type).toBe("time");
+      expect(closes().series[0].connectNulls).toBe(false);
+      expect(closes().series[0].data.map((item: { value: unknown }) => item.value)).toEqual([
+        [Date.UTC(2026, 2, 2, 12), 1000], [Date.UTC(2026, 2, 3, 12), null], [Date.UTC(2026, 2, 5, 12), 1200],
+      ]);
+      expect(closes().tooltip.formatter([{ dataIndex: 1 }])).toContain(i18n.t("portfolio.sourceHistory.gap"));
+      fireEvent.click(screen.getByRole("button", { name: i18n.t("portfolio.sourceHistory.converted", { currency: "USD", method: "Source rate" }) }));
+      await waitFor(() => expect(closes().series[0].data.map((item: { value: unknown }) => item.value)[2]).toEqual([Date.UTC(2026, 2, 5, 12), null]));
+      expect(screen.getByText(i18n.t("portfolio.sourceHistory.partial", { count: 1, currency: "USD (Source rate)" }))).toBeVisible();
+    } finally { width.mockRestore(); }
+  });
+
+  it("explains an unavailable source history without drawing it", async () => {
+    mocked.getPortfolioExternalHistory.mockResolvedValue({ status: "ok", series: [
+      { source_id: "x", label: "Local broker", profile_id: "x", status: "error", error: "Portfolio history unavailable." }] });
+    render(<Portfolio />);
+    expect(await screen.findByText(i18n.t("portfolio.sourceHistory.error", { error: "Portfolio history unavailable." }))).toBeVisible();
+    expect(chartOptions.mock.calls.some(([option]) => option.dataZoom)).toBe(false);
   });
 
   it("does not draw a zero line when native history has no rate for the display currency", async () => {

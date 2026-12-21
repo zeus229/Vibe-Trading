@@ -263,6 +263,24 @@ export interface PortfolioSnapshot {
   warnings: string[];
 }
 
+/** Daily values a source records for its own account (``portfolio_history.v1``). Vibe stores none of them. */
+export interface PortfolioSourceHistory {
+  source_id: string;
+  label: string;
+  profile_id: string;
+  status: "ok" | "error";
+  error?: string;
+  native_currency?: string;
+  /** ``converted`` values come from the source, with the method it names. */
+  currencies?: Record<string, { role: "native" | "converted"; method?: string }>;
+  measure?: string | null;
+  includes_cash?: boolean;
+  includes_external_flows?: boolean;
+  points?: Array<{ date: string; values: Record<string, number>; basis: "observed" | "reconciled" | "estimated"; quality: string }>;
+  /** Trading days the source has no value for: drawn as breaks. */
+  gaps?: string[];
+}
+
 export interface PortfolioHistoryPoint {
   converted_totals?: Record<string, string>;
   total_eur?: string | null;
@@ -1109,6 +1127,8 @@ export const api = {
     request<{ status: string; proposal: RebalanceProposal }>("/api/portfolio/rebalance", { method: "POST", body: JSON.stringify({ snapshot_id: snapshotId, target_weights: targetWeights }) }),
   getPortfolioHistory: (limit = 180) =>
     request<{ status: string; history: PortfolioHistoryPoint[] }>(`/api/portfolio/history?limit=${encodeURIComponent(String(limit))}`),
+  getPortfolioExternalHistory: () =>
+    request<{ status: string; series: PortfolioSourceHistory[] }>("/api/portfolio/history/external"),
   downloadPortfolioCsv: async (snapshotId: string) => {
     return performRequest(`/api/portfolio/export.csv?snapshot_id=${encodeURIComponent(snapshotId)}`, { headers: authHeaders() }, (response) => response.blob());
   },

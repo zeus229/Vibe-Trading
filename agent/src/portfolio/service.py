@@ -1686,6 +1686,48 @@ class PortfolioService:
             report["warnings"] = [notice["message"]]
         return report
 
+    def external_history(self) -> list[dict[str, Any]]:
+        """Read the daily valuations recorded by each enabled source that offers them.
+
+        Nothing is stored or combined: each source keeps its own series, beside
+        and never merged with Vibe's snapshots. Sources without the capability
+        are skipped, so their behavior is unchanged.
+
+        Returns:
+            One entry per capable source, ``ok`` with its checked series or ``error``.
+        """
+        from src.portfolio.external_history import CAPABILITY, checked_history
+        from src.trading.service import get_portfolio_history
+
+        latest = self.latest()
+        accounts = {row.get("source_id"): row for row in (latest or {}).get("accounts", [])}
+        series = []
+        for source in self.settings_store.load().sources:
+            if not source.enabled or source.source_kind != "connection":
+                continue
+            connection, profile = self._connection_profile(source)
+            if profile.transport != "local_plugin" or CAPABILITY not in profile.capabilities:
+                continue
+            entry = {"source_id": source.id, "label": source.label, "profile_id": profile.id}
+            try:
+                if connection.credentials_pending:
+                    raise ValueError("Credential update incomplete. Save the connection credentials again.")
+                history = checked_history(get_portfolio_history(profile.id, connection_id=connection.id))
+                if self._connection_profile(source)[0].binding_key != connection.binding_key:
+                    raise ValueError("Connection changed. Retry the read.")
+                native = (accounts.get(source.id) or {}).get("native_currency")
+                if native and native != history["native_currency"]:
+                    raise ValueError("History currency differs from the source's portfolio currency.")
+            except ValueError as exc:
+                series.append({**entry, "status": "error", "error": str(exc)})
+                continue
+            except Exception:
+                logging.getLogger(__name__).warning("Portfolio history read failed for %s", profile.id)
+                series.append({**entry, "status": "error", "error": "Portfolio history unavailable."})
+                continue
+            series.append({**entry, "status": "ok", **history})
+        return series
+
     def export_csv(self, snapshot_id: str | None = None) -> str:
         """Render a visible snapshot's positions as CSV.
 

@@ -3497,6 +3497,22 @@
       "nativeOnly": "Tidak ada riwayat dalam {{currency}}. Snapshot ini dinilai dalam {{currencies}} dan tidak menyimpan kurs.",
       "mixed": "Snapshot yang mencampur mata uang tanpa kurs tidak memiliki total tunggal dan ditampilkan sebagai celah."
     },
+    "sourceHistory": {
+      "title": "Nilai penutupan harian yang dicatat {{source}}",
+      "hint": "Nilai akhir hari sebagaimana dicatat sumber. Termasuk setoran dan penarikan: ini bukan imbal hasil atau TWR. Vibe tidak menyimpan atau menghitung ulang nilai ini, dan nilainya terpisah dari snapshot Vibe di bawah.",
+      "converted": "{{currency}} ({{method}})",
+      "gap": "Tidak ada nilai tercatat untuk hari perdagangan ini",
+      "basis": {
+        "observed": "Penutupan teramati",
+        "reconciled": "Direkonsiliasi",
+        "estimated": "Perkiraan"
+      },
+      "error": "Riwayat sumber tidak tersedia: {{error}}",
+      "empty": "Sumber belum mencatat nilai penutupan",
+      "currency": "Mata uang",
+      "coverage": "{{count}} penutupan dari {{from}} sampai {{to}}, {{gaps}} hari perdagangan tanpa nilai",
+      "partial": "{{count}} penutupan tidak memiliki nilai dalam {{currency}}"
+    },
     "credentials": {
       "title": "Koneksi dan kredensial",
       "readOnlyProfile": "Profil read-only",

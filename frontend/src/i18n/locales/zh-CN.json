@@ -3497,6 +3497,22 @@
       "nativeOnly": "没有 {{currency}} 历史。这些快照以 {{currencies}} 计价，未保存汇率。",
       "mixed": "混合多种货币且没有汇率的快照没有单一总额，显示为空缺。"
     },
+    "sourceHistory": {
+      "title": "{{source}} 记录的每日收盘值",
+      "hint": "来源记录的每日收盘值，包含入金和出金：不是收益率，也不是 TWR。Vibe 不存储也不重新计算这些数值，它们与下方 Vibe 自己的快照分开显示。",
+      "converted": "{{currency}}（{{method}}）",
+      "gap": "该交易日没有记录的数值",
+      "basis": {
+        "observed": "观察到的收盘值",
+        "reconciled": "已核对",
+        "estimated": "估算"
+      },
+      "error": "来源历史不可用：{{error}}",
+      "empty": "来源尚无记录的收盘值",
+      "currency": "币种",
+      "coverage": "{{from}} 至 {{to}} 共 {{count}} 个收盘值，{{gaps}} 个交易日无数值",
+      "partial": "{{count}} 个收盘值没有 {{currency}} 数值"
+    },
     "credentials": {
       "title": "连接与凭证",
       "readOnlyProfile": "只读连接模板",

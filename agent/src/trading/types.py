@@ -27,6 +27,10 @@ READ_CAPABILITIES = (
 # ``capabilities`` tuple. Service-layer wrappers fall back to a clean
 # "unsupported" response when the capability is missing, so omitting them
 # from ``READ_CAPABILITIES`` keeps the capability list honest.
+# Portfolio reads beyond the current book. A connector declares them only when
+# it implements the matching operation; see src/portfolio/external_history.py.
+PORTFOLIO_EXTENDED_READ_CAPABILITIES = ("portfolio_history.read",)
+
 FUTU_EXTENDED_READ_CAPABILITIES = (
     "rehab.read",
     "capital_flow.read",
