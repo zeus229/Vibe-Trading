@@ -3652,7 +3652,11 @@
       "generate": "Hitung usulan",
       "current": "Nilai saat ini",
       "targetValue": "Nilai target",
-      "change": "Perubahan nilai"
+      "change": "Perubahan nilai",
+      "native": "Nilai dalam {{currency}} sebagaimana dilaporkan setiap sumber, tanpa kurs. Eksposur saat ini:",
+      "cash": "Kas",
+      "currentWeight": "Bobot saat ini",
+      "targetWeight": "Bobot target"
     },
     "navAsOf": "NAB per unit pada {{time}}",
     "quoteAsOf": "Harga per {{time}}"

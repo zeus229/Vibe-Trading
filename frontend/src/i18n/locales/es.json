@@ -3652,7 +3652,11 @@
       "generate": "Calcular propuesta",
       "current": "Valor actual",
       "targetValue": "Valor objetivo",
-      "change": "Cambio de valor"
+      "change": "Cambio de valor",
+      "native": "Valores en {{currency}} tal como los informa cada fuente, sin tipo de cambio. Exposición actual:",
+      "cash": "Efectivo",
+      "currentWeight": "Peso actual",
+      "targetWeight": "Peso objetivo"
     },
     "navAsOf": "Valor liquidativo al {{time}}",
     "quoteAsOf": "Cotización a {{time}}"

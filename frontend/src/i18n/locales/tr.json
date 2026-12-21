@@ -3614,7 +3614,11 @@
       "generate": "Öneriyi hesapla",
       "current": "Mevcut değer",
       "targetValue": "Hedef değer",
-      "change": "Değer değişimi"
+      "change": "Değer değişimi",
+      "native": "Her kaynağın bildirdiği şekilde {{currency}} cinsinden değerler, döviz kuru uygulanmaz. Mevcut dağılım:",
+      "cash": "Nakit",
+      "currentWeight": "Mevcut ağırlık",
+      "targetWeight": "Hedef ağırlık"
     },
     "navAsOf": "Birim net varlık değeri tarihi {{time}}",
     "quoteAsOf": "{{time}} itibarıyla fiyat"

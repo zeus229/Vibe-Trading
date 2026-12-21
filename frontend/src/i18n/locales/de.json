@@ -3652,7 +3652,11 @@
       "generate": "Vorschlag berechnen",
       "current": "Aktueller Wert",
       "targetValue": "Zielwert",
-      "change": "Wertänderung"
+      "change": "Wertänderung",
+      "native": "Werte in {{currency}}, wie jede Quelle sie meldet, ohne Wechselkurs. Aktuelles Engagement:",
+      "cash": "Barmittel",
+      "currentWeight": "Aktuelles Gewicht",
+      "targetWeight": "Zielgewicht"
     },
     "navAsOf": "Nettoinventarwert vom {{time}}",
     "quoteAsOf": "Kursstand: {{time}}"

@@ -3652,7 +3652,11 @@
       "generate": "제안 계산",
       "current": "현재 금액",
       "targetValue": "목표 금액",
-      "change": "변경 금액"
+      "change": "변경 금액",
+      "native": "각 소스가 보고한 {{currency}} 금액이며 환율은 적용하지 않습니다. 현재 노출:",
+      "cash": "현금",
+      "currentWeight": "현재 비중",
+      "targetWeight": "목표 비중"
     },
     "navAsOf": "기준가 시점 {{time}}",
     "quoteAsOf": "{{time}} 기준 시세"

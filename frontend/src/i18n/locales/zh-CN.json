@@ -3652,7 +3652,11 @@
       "generate": "计算建议",
       "current": "当前金额",
       "targetValue": "目标金额",
-      "change": "调整金额"
+      "change": "调整金额",
+      "native": "各来源报告的 {{currency}} 数值，不使用汇率。当前敞口：",
+      "cash": "现金",
+      "currentWeight": "当前权重",
+      "targetWeight": "目标权重"
     },
     "navAsOf": "单位净值时间 {{time}}",
     "quoteAsOf": "报价时间：{{time}}"

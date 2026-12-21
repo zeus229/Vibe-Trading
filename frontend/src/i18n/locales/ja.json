@@ -3652,7 +3652,11 @@
       "generate": "変更案を計算",
       "current": "現在の評価額",
       "targetValue": "目標額",
-      "change": "変更額"
+      "change": "変更額",
+      "native": "各ソースが報告した {{currency}} 建ての値で、為替レートは使いません。現在のエクスポージャー：",
+      "cash": "現金",
+      "currentWeight": "現在のウェイト",
+      "targetWeight": "目標ウェイト"
     },
     "navAsOf": "基準価額の時点 {{time}}",
     "quoteAsOf": "{{time}} 時点の価格"

@@ -16,6 +16,20 @@ Vibe's snapshots. Connectors without the capability are never called.
 - **Fork only:** the Asistente Casa connector implements it from its stored daily closes.
 - **Deploy order:** Vibe first. A manifest that declares the capability is rejected by older Vibe versions.
 
+## Native-currency allocation and rebalance (candidate, not deployed)
+
+When every account in a snapshot reports `native_currency`, `PortfolioService.rebalance` uses
+`propose_native_rebalance` instead of converting to USD. `native_book.native_book` accepts the snapshot only if it is
+complete, in one currency, from current imports, every account reconciles (`native_receipt_matches`), every holding is
+priced, cash plus pending settlement is not negative, there are no shorts, each identity keeps one asset class and the
+holdings plus cash add up to the account totals. Otherwise it returns the reason. Identity is ISIN, then the broker's
+instrument id, never a guessed match. Settled, pending and economic cash are reported apart. `GET
+/api/portfolio/native-allocation` returns the same book as weights by holding, asset class and account. The proposal
+returns current and target weights, deviations and amounts in the native currency; no orders, no FX. The USD path is
+unchanged.
+
+- **Upstreamable:** all of it; tests use ARS and CLP with made-up holdings.
+
 ## Native-currency history (2026-12-21)
 
 `PortfolioStore.history` projects `totals.native_by_currency` as `native_totals`, nulls the converted totals of

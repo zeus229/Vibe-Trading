@@ -1975,6 +1975,45 @@ class PortfolioService:
             "privacy": "No account numbers, credentials, order IDs, names, or local paths included.",
         }
 
+    def native_allocation(self, snapshot_id: str | None = None) -> dict[str, Any]:
+        """Weights of a snapshot valued in one native currency, by holding, class and account.
+
+        Args:
+            snapshot_id: Exact observation, or the latest one.
+
+        Returns:
+            ``ok`` with values and weights, or ``unavailable`` with the reason.
+        """
+        from src.portfolio.native_book import native_book
+
+        snapshot = self.latest() if snapshot_id is None else self.snapshot_by_id(snapshot_id)
+        if snapshot is None:
+            return {"status": "unavailable", "reason": "Portfolio snapshot unavailable. Refresh the portfolio."}
+        try:
+            book = native_book(snapshot)
+        except ValueError as exc:
+            return {"status": "unavailable", "snapshot_id": snapshot["snapshot_id"], "reason": str(exc)}
+        share = lambda value: float(value / book.total)  # noqa: E731
+        classes: dict[str, Decimal] = {"cash": book.cash}
+        for item in book.holdings:
+            classes[item.asset_class or "unknown"] = classes.get(item.asset_class or "unknown", Decimal(0)) + item.value
+        return {
+            "status": "ok", "snapshot_id": snapshot["snapshot_id"], "created_at": snapshot["created_at"],
+            "currency": book.currency, "total": float(book.total), "cash": float(book.cash),
+            "cash_weight": share(book.cash),
+            "cash_detail": {key: float(value) for key, value in book.cash_detail.items()} if book.cash_detail else None,
+            "holdings": [{
+                "canonical_id": item.canonical_id, "symbol": item.symbol, "name": item.name,
+                "asset_type": item.asset_type, "asset_class": item.asset_class,
+                "value": float(item.value), "weight": share(item.value),
+                "accounts": {source: float(value) for source, value in item.accounts.items()},
+            } for item in book.holdings],
+            "asset_classes": [{"asset_class": key, "value": float(value), "weight": share(value)}
+                              for key, value in sorted(classes.items(), key=lambda pair: (-pair[1], pair[0]))],
+            "accounts": [{"source_id": row["source_id"], "label": row["label"], "total": float(row["total"]),
+                          "cash": float(row["cash"]), "weight": share(row["total"])} for row in book.accounts],
+        }
+
     def rebalance(self, snapshot_id: str, target_weights: dict[str, Any]) -> dict[str, Any]:
         """Return value-only allocation changes against one explicitly pinned snapshot."""
         from src.portfolio.rebalance import propose_rebalance
@@ -1982,6 +2021,11 @@ class PortfolioService:
         snapshot = self.snapshot_by_id(snapshot_id)
         if snapshot is None:
             raise ValueError("Cannot reconcile portfolio snapshot. Refresh and select the new snapshot.")
+        if snapshot.get("accounts") and all(row.get("native_currency") for row in snapshot["accounts"]):
+            from src.portfolio.rebalance import propose_native_rebalance
+
+            # Native sources carry no rate: the proposal stays in their own currency.
+            return propose_native_rebalance(dict(snapshot, warnings=self._analysis_warnings(snapshot)), target_weights)
         currency = self.settings_store.load().display_currency
         if snapshot.get("positions"):
             derived = self._combine_holdings(snapshot["positions"])

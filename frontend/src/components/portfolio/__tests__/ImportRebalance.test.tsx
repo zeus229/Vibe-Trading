@@ -7,7 +7,7 @@ import i18n from "@/i18n";
 
 vi.mock("@/lib/api", async () => {
   const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
-  return { ...actual, api: { ...actual.api, importExtraEtf: vi.fn(), proposePortfolioRebalance: vi.fn() } };
+  return { ...actual, api: { ...actual.api, importExtraEtf: vi.fn(), proposePortfolioRebalance: vi.fn(), getPortfolioNativeAllocation: vi.fn() } };
 });
 beforeEach(async () => { vi.clearAllMocks(); await i18n.changeLanguage("en"); });
 
@@ -39,4 +39,36 @@ it("pins a proposal to the shown snapshot and invalidates it when targets change
   expect(api.proposePortfolioRebalance).toHaveBeenCalledWith("shown", { "ISIN:IE00B4L5Y983": 0.6, CASH: 0.4 });
   fireEvent.change(screen.getByLabelText("CASH target (%)"), { target: { value: "20" } });
   expect(screen.queryByText("-€40.00")).not.toBeInTheDocument();
+});
+
+it("offers native holdings by identity and shows weights in their own currency", async () => {
+  const snapshot = { snapshot_id: "native", display_currency: "CLP", complete: true, combined_holdings: [],
+    totals: { usd: 0, cny: 0, native_by_currency: { CLP: 1000 } } } as unknown as PortfolioSnapshot;
+  vi.mocked(api.getPortfolioNativeAllocation).mockResolvedValue({ status: "ok", snapshot_id: "native", currency: "CLP",
+    total: 1000, cash: 250, cash_weight: 0.25, accounts: [],
+    holdings: [{ canonical_id: "ISIN:XX0000000001", symbol: "AAA", asset_class: "EQUITY", value: 750, weight: 0.75 }],
+    asset_classes: [{ asset_class: "EQUITY", value: 750, weight: 0.75 }, { asset_class: "cash", value: 250, weight: 0.25 }] });
+  vi.mocked(api.proposePortfolioRebalance).mockResolvedValue({ status: "ok", proposal: { mode: "proposal_only", snapshot_id: "native",
+    currency: "CLP", valuation_basis: "native", limitations: ["No orders are generated."],
+    rows: [{ canonical_id: "ISIN:XX0000000001", symbol: "AAA", current_value: 750, target_value: 500, change_value: -250, current_weight: 0.75, target_weight: 0.5 },
+           { canonical_id: "CASH", symbol: "CASH", current_value: 250, target_value: 500, change_value: 250, current_weight: 0.25, target_weight: 0.5 }] } });
+  render(<RebalanceProposal snapshot={snapshot} />);
+  fireEvent.click(screen.getByText("Allocation proposal"));
+  fireEvent.change(await screen.findByLabelText("AAA target (%)"), { target: { value: "50" } });
+  fireEvent.change(screen.getByLabelText("CASH target (%)"), { target: { value: "50" } });
+  fireEvent.click(screen.getByRole("button", { name: "Calculate proposal" }));
+  await screen.findByText("No orders are generated.");
+  expect(api.getPortfolioNativeAllocation).toHaveBeenCalledWith("native");
+  expect(api.proposePortfolioRebalance).toHaveBeenCalledWith("native", { "ISIN:XX0000000001": 0.5, CASH: 0.5 });
+  expect(screen.getByText("Current weight")).toBeVisible();
+  expect(screen.getAllByText("50%")).toHaveLength(2);
+});
+
+it("explains a native snapshot that cannot be analyzed and disables the proposal", async () => {
+  const snapshot = { snapshot_id: "native", complete: true, combined_holdings: [], totals: { usd: 0, cny: 0, native_by_currency: { ARS: 1 } } } as unknown as PortfolioSnapshot;
+  vi.mocked(api.getPortfolioNativeAllocation).mockResolvedValue({ status: "unavailable", reason: "Every holding must be identified and priced." });
+  render(<RebalanceProposal snapshot={snapshot} />);
+  fireEvent.click(screen.getByText("Allocation proposal"));
+  expect(await screen.findByRole("alert")).toHaveTextContent("identified and priced");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Calculate proposal" })).toBeDisabled());
 });
