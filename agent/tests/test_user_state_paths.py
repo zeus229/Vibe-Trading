@@ -132,26 +132,19 @@ def test_api_constants_derive_from_runtime_root() -> None:
     assert uploads_routes.UPLOADS_DIR == paths.get_uploads_dir()
 
 
-def test_api_swarm_runtime_uses_swarm_runs_root(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_api_swarm_store_uses_swarm_runs_root() -> None:
     """The HTTP API swarm store must share swarm_runs_root() with CLI/MCP."""
-    from src.api import swarm_routes
-    from src.swarm.store import swarm_runs_root
+    from src.api import desk_run_routes
+    from src.run_store.store import swarm_runs_root
 
-    monkeypatch.setattr(swarm_routes, "_swarm_runtime", None)
-    monkeypatch.setattr(
-        "src.config.load_swarm_agent_config", lambda *a, **k: object()
-    )
+    store = desk_run_routes._get_run_store()
 
-    runtime = swarm_routes._get_swarm_runtime()
-
-    assert runtime._store.base_dir == swarm_runs_root()
+    assert store.base_dir == swarm_runs_root()
 
 
 def test_swarm_runs_root_derives_from_runtime_root() -> None:
     from src.config import paths
-    from src.swarm.store import swarm_runs_root
+    from src.run_store.store import swarm_runs_root
 
     assert swarm_runs_root() == paths.get_swarm_runs_dir()
 
@@ -226,25 +219,6 @@ def test_sessions_db_and_goal_db_follow_home_override(
         importlib.reload(goal_store)
 
 
-def test_banner_session_probe_follows_home_override(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    import sqlite3
-
-    import importlib
-
-    cli_main = importlib.import_module("cli.main")
-
-    root = tmp_path / "state-root"
-    root.mkdir()
-    monkeypatch.setenv("VIBE_TRADING_HOME", str(root))
-    with sqlite3.connect(str(root / "sessions.db")) as conn:
-        conn.execute("CREATE TABLE sessions (id TEXT)")
-        conn.execute("INSERT INTO sessions VALUES ('a'), ('b')")
-
-    assert cli_main._probe_session_count() == 2
-
-
 def test_canonical_banner_renders_without_legacy_panel(monkeypatch: pytest.MonkeyPatch) -> None:
     import importlib
 
@@ -252,8 +226,8 @@ def test_canonical_banner_renders_without_legacy_panel(monkeypatch: pytest.Monke
 
     monkeypatch.setattr(
         cli_main,
-        "_collect_banner_stats",
-        lambda: {"model": "offline", "skills": 1, "tools": 1, "sessions": 0},
+        "_probe_model_name",
+        lambda: "offline",
     )
     cli_main._show_banner()
 

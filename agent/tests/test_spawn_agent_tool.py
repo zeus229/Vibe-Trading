@@ -37,7 +37,8 @@ from src.tools.spawn_agent_tool import (
     child_registry,
     is_trading_state_tool,
 )
-from src.tools.swarm_tool import SwarmTool
+from src.tools.desk_tool import RunDeskTool
+from src.tools.desk_runs_tool import DeskRunsTool
 
 USAGE = {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15}
 
@@ -236,7 +237,8 @@ def test_child_progress_carries_tool_names_and_statuses_only(run_root: Path) -> 
 def test_a_child_cannot_spawn_or_run_a_swarm(run_root: Path) -> None:
     child_llm = ScriptedLLM([call("spawn_agent", task="nested"), answer("Could not nest.")])
     registry = parent_registry(child_llm)
-    registry.register(SwarmTool(policy=ToolPolicy.from_config(get_env_config())))
+    registry.register(RunDeskTool())
+    registry.register(DeskRunsTool())
     spawned: list[str] = []
     original = SpawnAgentTool.execute
 
@@ -252,7 +254,7 @@ def test_a_child_cannot_spawn_or_run_a_swarm(run_root: Path) -> None:
     assert payload["status"] == "ok"
     assert spawned == ["Try to delegate further."]
     offered = child_llm.requests[0]["tools"]
-    assert "spawn_agent" not in offered and "run_swarm" not in offered
+    assert not {"spawn_agent", "run_desk", "desk_runs"}.intersection(offered)
     nested = json.loads(child_llm.requests[1]["messages"][-1]["content"])
     assert nested["status"] == "error" and "not found" in nested["error"]
 
@@ -267,13 +269,13 @@ def _bound_values(tool: BaseTool) -> list[Any]:
 def test_child_registry_enumeration_has_no_order_path_under_either_shell_configuration(
     tmp_path: Path, include_shell_tools: bool
 ) -> None:
-    from src.memory.persistent import PersistentMemory
+    from src.memory.store import MemoryStore
     from src.tools import build_registry
 
     def parent_callback(name, data):
         return None
 
-    memory = PersistentMemory(memory_dir=tmp_path / "memory")
+    memory = MemoryStore(tmp_path / "memory")
     parent = build_registry(
         policy=ToolPolicy.from_config(get_env_config()),
         include_shell_tools=include_shell_tools,
@@ -284,7 +286,7 @@ def test_child_registry_enumeration_has_no_order_path_under_either_shell_configu
     child = child_registry(parent, tmp_path)
     dropped = set(parent.tool_names) - set(child.tool_names)
 
-    assert {"spawn_agent", "run_swarm", "trading_place_order", "trading_cancel_order"} <= dropped
+    assert {"spawn_agent", "run_desk", "trading_place_order", "trading_cancel_order"} <= dropped
     assert "trading_select_connection" in dropped
     # Shell and background tools could start another agent or invoke arbitrary
     # trading code, so they are excluded even when the CLI enables them.
@@ -298,7 +300,7 @@ def test_child_registry_enumeration_has_no_order_path_under_either_shell_configu
     # writers would shape the user's later prompts.
     assert {
         "start_research_goal", "get_research_goal", "update_research_goal_status",
-        "update_research_goal", "add_goal_evidence", "run_research_autopilot",
+        "update_research_goal", "add_goal_evidence",
         "scheduled_research", "remember", "save_skill", "patch_skill", "delete_skill",
         "skill_file",
     } <= dropped
@@ -328,7 +330,7 @@ def test_child_registry_enumeration_has_no_order_path_under_either_shell_configu
         name for name in child.tool_names if is_trading_state_tool(child.get(name))
     ]
     assert reachable_order_tools == []
-    assert not {"spawn_agent", "run_swarm", "bash", "background_run"} & set(child.tool_names)
+    assert not {"spawn_agent", "run_desk", "bash", "background_run"} & set(child.tool_names)
 
 
 def test_parent_run_usage_artifact_includes_child_provider_calls(run_root: Path) -> None:
@@ -639,14 +641,14 @@ def test_subagent_budget_rejects_out_of_range_values(monkeypatch, name: str, val
         get_env_config()
 
 
-def test_subagent_budget_defaults_match_a_swarm_worker(monkeypatch) -> None:
-    for name in ("SUBAGENT_MAX_ITER", "SUBAGENT_TIMEOUT", "SWARM_WORKER_MAX_ITER", "SWARM_WORKER_TIMEOUT"):
+def test_subagent_budget_defaults(monkeypatch) -> None:
+    for name in ("SUBAGENT_MAX_ITER", "SUBAGENT_TIMEOUT"):
         monkeypatch.delenv(name, raising=False)
     reset_env_config()
     config = get_env_config()
 
-    assert config.agent_tuning.subagent_max_iter == config.swarm.swarm_worker_max_iter == 50
-    assert config.agent_tuning.subagent_timeout == config.swarm.swarm_worker_timeout == 300
+    assert config.agent_tuning.subagent_max_iter == 50
+    assert config.agent_tuning.subagent_timeout == 300
 
 
 @pytest.fixture

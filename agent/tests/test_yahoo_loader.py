@@ -14,11 +14,11 @@ import pytest
 from backtest.loaders.yahoo_loader import (
     DataLoader,
     _epoch_seconds,
-    _is_intraday_interval,
     _is_supported,
     _rows_to_frame,
     _to_yahoo_interval,
 )
+from backtest.loaders.base import is_intraday_interval
 from tests.loader_contract import assert_loader_contract
 
 
@@ -109,24 +109,24 @@ class TestIntervalMap:
 
 
 class TestIsIntradayInterval:
-    """_is_intraday_interval splits minute/hour from day/week/month."""
+    """is_intraday_interval splits minute/hour from day/week/month."""
 
     def test_daily_is_not_intraday(self):
-        assert _is_intraday_interval("1D") is False
-        assert _is_intraday_interval("1d") is False
+        assert is_intraday_interval("1D") is False
+        assert is_intraday_interval("1d") is False
 
     def test_weekly_monthly_not_intraday(self):
-        assert _is_intraday_interval("1W") is False
-        assert _is_intraday_interval("1M") is False
-        assert _is_intraday_interval("1mo") is False
+        assert is_intraday_interval("1W") is False
+        assert is_intraday_interval("1M") is False
+        assert is_intraday_interval("1mo") is False
 
     def test_minute_and_hour_are_intraday(self):
-        assert _is_intraday_interval("1H") is True
-        assert _is_intraday_interval("5m") is True
-        assert _is_intraday_interval("15min") is True
+        assert is_intraday_interval("1H") is True
+        assert is_intraday_interval("5m") is True
+        assert is_intraday_interval("15min") is True
 
     def test_empty_defaults_daily(self):
-        assert _is_intraday_interval("") is False
+        assert is_intraday_interval("") is False
 
 
 class TestDailyIndexNormalization:
@@ -167,9 +167,10 @@ class TestDailyIndexNormalization:
         rows = [
             _intraday_stamped_row("2024-01-02", 10, 11, 9, 10.5, 1000),
         ]
-        df = _rows_to_frame(rows, "2024-01-01", "2024-01-31", "1H")
+        df = _rows_to_frame(rows, "2024-01-01", "2024-01-31", "1H", code="AAPL.US")
         ts = df.index[0]
-        assert ts.hour == 14 and ts.minute == 30
+        # 14:30 UTC is the 09:30 New York open, labelled on that clock.
+        assert ts == pd.Timestamp("2024-01-02 09:30", tz="America/New_York")
 
     def test_default_interval_normalizes_to_midnight(self):
         rows = [_intraday_stamped_row("2024-01-02", 10, 11, 9, 10.5, 1000)]
@@ -459,10 +460,66 @@ def test_mainland_currency_and_original_identity(symbol, currency):
         assert DataLoader.volume_units["a_share"] == "shares"
 
 
-def test_intraday_normalization_declares_utc_bar_open():
+def test_intraday_normalization_declares_exchange_bar_open():
     frame = _rows_to_frame(
         [_intraday_stamped_row("2026-11-12", 10, 11, 9, 10, 100)],
-        "2026-11-12", "2026-11-12", interval="1m",
+        "2026-11-12", "2026-11-12", interval="1m", code="AAPL.US",
     )
-    assert frame.index[0] == pd.Timestamp("2026-11-12 14:30")
-    assert frame.attrs == {"timezone": "UTC", "timestamp_basis": "bar_open"}
+    assert frame.index[0] == pd.Timestamp("2026-11-12 09:30", tz="America/New_York")
+    assert frame.attrs == {"timezone": "America/New_York", "timestamp_basis": "bar_open"}
+
+
+def test_intraday_normalization_needs_the_symbol():
+    with pytest.raises(ValueError, match="symbol"):
+        _rows_to_frame(
+            [_intraday_stamped_row("2026-11-12", 10, 11, 9, 10, 100)],
+            "2026-11-12", "2026-11-12", interval="1m",
+        )
+
+
+def test_hk_minute_history_pages_and_verifies_exchange_grid(monkeypatch):
+    from backtest.loaders import yahoo_client, yfinance_loader
+
+    calls = []
+    day = 86400
+
+    def fetch(code, interval, period1, period2):
+        calls.append((period1, period2))
+        assert interval == "1m" and period2 - period1 <= 8 * day
+        rows = []
+        for t in range(period1, period2, day):
+            if pd.Timestamp(t, unit="s").weekday() >= 5:
+                continue
+            for minute in [*range(90, 240), *range(300, 480), 488]:
+                rows.append(dict(trade_date=t + minute * 60, open=1, high=1, low=1, close=1,
+                                 volume=0 if minute == 90 else 500))
+        return rows, "HKD"
+
+    monkeypatch.setenv("VIBE_TRADING_DATA_CACHE", "0")
+    monkeypatch.setattr(yahoo_client, "get_chart", fetch)
+    args = (["00700.HK"], "2026-11-17", "2026-11-25")
+    for loader in (DataLoader(), yfinance_loader.DataLoader()):
+        calls.clear()
+        frame = loader.fetch(*args, interval="1m")["00700.HK"]
+        assert len(calls) == 2 and calls[0][1] == calls[1][0]
+        assert len(frame) == 7 * 330 and frame.volume.eq(0).sum() == 7
+        assert frame.attrs["coverage_verified"] and frame.attrs["excluded_auction_points"] == 7
+        assert str(frame.index.tz) == "Asia/Hong_Kong"
+
+    def corrupt(*a, **kw):
+        rows, currency = fetch(*a, **kw)
+        if kw["period1"] == _epoch("2026-11-25"):
+            rows.pop(30)
+        return rows, currency
+
+    monkeypatch.setattr(yahoo_client, "get_chart", corrupt)
+    with pytest.raises(ValueError, match="missing=1"):
+        DataLoader()._fetch_one("0700.HK", args[1], args[2], "1m")
+
+
+@pytest.mark.parametrize("bad", [None, -1, float("inf"), 1.2, "bad"])
+def test_hk_missing_volume_is_not_zero(bad):
+    stamp = _epoch("2026-11-17") + 90 * 60
+    row = dict(trade_date=stamp, open=3, high=4, low=2, close=4, volume=bad)
+    with pytest.raises(ValueError, match="whole shares"):
+        _rows_to_frame([row], "2026-11-17", "2026-11-17", "1m", code="0700.HK")

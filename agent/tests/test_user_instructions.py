@@ -19,8 +19,6 @@ from src.product.context import ContextBuilder
 from src.product.resources.memory import WorkspaceMemory
 from src.agent.tools import ToolRegistry
 from src.config.accessor import reset_env_config
-from src.swarm.models import SwarmAgentSpec
-from src.swarm.node import build_worker_prompt
 
 pytestmark = pytest.mark.unit
 
@@ -257,7 +255,7 @@ def _prompt(monkeypatch, minute: int = 0, launch_dir=None) -> str:
         ctx, "datetime", _Frozen(datetime(2026, 11, 1, 12, minute, tzinfo=timezone.utc))
     )
     builder = ContextBuilder(ToolRegistry(policy=ToolPolicy.from_config(get_env_config())), WorkspaceMemory(), instruction_launch_dir=launch_dir)
-    return builder.build_system_prompt("hi")
+    return builder.build_system_prompt()
 
 
 def test_prompt_is_byte_identical_across_builds_with_an_unchanged_file(tmp_path, monkeypatch):
@@ -309,13 +307,6 @@ def test_braces_in_the_file_do_not_break_the_template(tmp_path, monkeypatch):
 def test_cli_seam_sets_the_launch_dir_on_the_loop():
     source = (Path(__file__).resolve().parents[1] / "cli" / "commands" / "execution.py").read_text(encoding="utf-8")
     assert "agent.instruction_launch_dir = common.Path.cwd()" in source
-
-
-def test_swarm_worker_receives_runtime_root_instructions(tmp_path):
-    (_root(tmp_path) / _NAME).write_text("Apply the standing rule.", encoding="utf-8")
-    spec = SwarmAgentSpec(id="analyst", role="Analyst", system_prompt="Do the task.")
-    prompt = build_worker_prompt(spec, {}, "(no matching skills)")
-    assert "Apply the standing rule." in prompt
 
 
 def test_env_var_is_declared_with_its_default():
