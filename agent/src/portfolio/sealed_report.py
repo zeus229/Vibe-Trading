@@ -264,7 +264,8 @@ class SealedDailyRisk(SealedFinancialFacts):
                     codes=symbols, start_date=start, end_date=end, interval="1D",
                     expected_instruments=ids, asset_type=family,
                 )
-                frame = PortfolioRiskXrayTool._closes_frame(raw, symbols)
+                # Every NaN stays an explicit gap here, so the reported-bar panel is not used.
+                frame, _ = PortfolioRiskXrayTool._price_panel(raw, symbols)
                 frame.index = pd.to_datetime(frame.index, format="%Y-%m-%d", errors="raise")
                 if frame.index.has_duplicates or not frame.index.is_monotonic_increasing:
                     raise ValueError("invalid_risk_dates")

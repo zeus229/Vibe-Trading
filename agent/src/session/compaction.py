@@ -15,8 +15,8 @@ from src.session.context_budget import (
     estimate_tokens, parse_context_limit, resolve_window,
 )
 from src.session.compaction_ops import (
-    _context_collapse, _fix_tool_pairs, _microcompact, _summary_chunks,
-    _tail_cut_index, _FOCUS_SECTION,
+    HANDOFF_SUMMARY_HEADING, _context_collapse, _fix_tool_pairs, _microcompact,
+    _summary_chunks, _tail_cut_index, _FOCUS_SECTION,
     _ITERATIVE_UPDATE_PROMPT, _STRUCTURED_SUMMARY_PROMPT,
 )
 from src.session.request import SummaryUnavailable, request_summary
@@ -283,7 +283,7 @@ class ContextCompactor:
         )
         logger.info("Auto compact: folding %d summary chunks", len(chunks))
         summary = self.previous_summary or ""
-        degraded_compact = False
+        folded = 0
         timeout = self.timeout_seconds()
         for conv_text in chunks:
             if self.should_stop():
@@ -301,7 +301,6 @@ class ContextCompactor:
                 summary_resp = request_summary(self.llm, prompt, timeout)
             except SummaryUnavailable:
                 self.record_usage(run_dir, None, iteration, purpose="compaction")
-                degraded_compact = True
                 break
             except Exception:
                 self.record_usage(run_dir, None, iteration, purpose="compaction")
@@ -312,14 +311,22 @@ class ContextCompactor:
             )
             if self.should_stop():
                 return
-            if summary_resp.content:
+            if (summary_resp.content or "").strip():
                 summary = summary_resp.content
-        if degraded_compact and not summary:
-            summary = (
-                "[compaction degraded: LLM summarization timed out or failed; "
-                "earlier tool results were truncated. Raw conversation items "
-                "remain available in the session thread."
+            elif not summary:
+                # An empty first summary folds nothing: those turns would vanish unnoted.
+                break
+            # An empty update keeps the summary it was asked to update.
+            folded += 1
+        if folded < len(chunks):
+            # The unfolded turns leave the conversation either way; say so (#2467, #2491).
+            note = (
+                f"[compaction degraded: summarization failed or returned nothing for "
+                f"{len(chunks) - folded} of {len(chunks)} parts of the earlier conversation; "
+                "the turns in those parts are not in this summary. Raw conversation items "
+                "remain available in the session thread.]"
             )
+            summary = f"{summary}\n\n{note}" if summary else note
         return summary, chunks
 
     def auto_compact(
@@ -396,7 +403,7 @@ class ContextCompactor:
         self.emit(vocabulary.ITEM_DELTA, {"kind": vocabulary.CONTEXT_COMPACTED, "tokens_before": tokens_before, "summary": summary[:200]})
 
         state_summary = self.state_summary()
-        compressed = f"[Conversation compressed — handoff summary]\n\n{summary}"
+        compressed = f"{HANDOFF_SUMMARY_HEADING}\n\n{summary}"
         if verification_ledger:
             compressed += (
                 "\n\n[Verified tool results from the compressed turns - do NOT "

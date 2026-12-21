@@ -15,7 +15,11 @@ COLLAPSE_HEAD = 900
 COLLAPSE_TAIL = 500
 
 _STUB_RESULT_CONTENT = "[Result from earlier context — see summary above]"
-_HANDOFF_SUMMARY_PREFIX = "[Conversation compressed — handoff summary."
+# Layer 3 writes HANDOFF_SUMMARY_HEADING; layer 2 recognises the stem, which
+# also matches the older "[... handoff summary. Transcript: ...]" form that
+# saved sessions still carry.
+_HANDOFF_SUMMARY_STEM = "[Conversation compressed — handoff summary"
+HANDOFF_SUMMARY_HEADING = f"{_HANDOFF_SUMMARY_STEM}]"
 
 TAIL_TOKEN_BUDGET = 20_000
 SUMMARY_CHUNK_CHARS = 80_000
@@ -120,18 +124,20 @@ def _microcompact(
         return []
     newly_cleared = []
     for msg in tool_msgs[:-KEEP_RECENT]:
-        if target_tokens is not None and measure is not None and measure(messages) <= target_tokens:
-            break
         if preserve_tool_call_ids and msg.get("tool_call_id") in preserve_tool_call_ids:
             continue
         if preserve_tools and str(msg.get("name") or "") in preserve_tools:
             continue
         content = msg.get("content", "")
         # Re-clearing would replace the original payload size with the marker size.
-        if isinstance(content, str) and len(content) > 100 and not _is_cleared(content):
-            msg["content"] = _cleared_text(len(content))
-            if msg.get("name"):
-                newly_cleared.append(msg["name"])
+        if not isinstance(content, str) or len(content) <= 100 or _is_cleared(content):
+            continue
+        # Only a replacement changes the size, so measure right before one.
+        if target_tokens is not None and measure is not None and measure(messages) <= target_tokens:
+            break
+        msg["content"] = _cleared_text(len(content))
+        if msg.get("name"):
+            newly_cleared.append(msg["name"])
     surviving = {m.get("name") for m in tool_msgs if not _is_cleared(m.get("content"))}
     return sorted(set(newly_cleared) - surviving)
 
@@ -152,7 +158,7 @@ def _context_collapse(messages: list, *, preserve_tool_call_ids: Optional[set[st
         if not isinstance(content, str) or len(content) <= COLLAPSE_TEXT_MIN:
             continue
         # The handoff may be the only remaining copy of older context.
-        if content.startswith(_HANDOFF_SUMMARY_PREFIX):
+        if content.startswith(_HANDOFF_SUMMARY_STEM):
             continue
         if _result_data_gone(content):
             continue

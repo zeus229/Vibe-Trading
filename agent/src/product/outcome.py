@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from src.kernel.contracts import LLMRuntimeSnapshot
+from src.tools.redaction import redact_text
 from src.providers.response import reported_model_source
 from src.providers.content_filter import (
     MAX_CONSECUTIVE_CONTENT_FILTER_SKIPS,
@@ -228,6 +229,8 @@ def finish_outcome(state, *, iterations, activity, runtime, max_iterations, budg
             waiting_user=waiting_user,
         )
     )
+    if outcome.reason:
+        outcome.reason = redact_text(outcome.reason)
     final_reason = outcome.reason
     if outcome.mark == "cancelled":
         state_store.mark_cancelled(run_dir, final_reason or "cancelled by user")
@@ -239,6 +242,10 @@ def finish_outcome(state, *, iterations, activity, runtime, max_iterations, budg
         state.released_fallback = True
 
     state.trace.write(build_end_event(outcome, activity.iteration, iterations))
+    record_turn = getattr(state.context, "record_turn", None)
+    if record_turn is not None and getattr(state.trace, "background_wake", False) is not True:
+        record_turn(state.user_message, status=outcome.status, session_id=state.session_id,
+                    run_dir=str(run_dir) if (run_dir / "artifacts").is_dir() else None)
 
     return build_result_dict(
         outcome,

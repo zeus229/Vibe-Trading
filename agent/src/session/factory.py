@@ -24,6 +24,8 @@ from src.session.store import SessionStore
 
 # Dedicated thread pool limited to four concurrent agents to avoid exhausting the default executor.
 _AGENT_EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=4, thread_name_prefix="agent")
+# A burst of automated summaries must never occupy the interactive worker pool.
+_REPORT_EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix="report")
 logger = logging.getLogger(__name__)
 
 
@@ -41,6 +43,24 @@ class SessionAgentFactory:
     background_handles: dict
     policy: ToolPolicy
     host_tools: dict[str, Any] = field(default_factory=dict)
+    wake: Callable[[str], None] | None = None
+
+    closing_clients: set[asyncio.Task] = field(default_factory=set, init=False)
+
+    async def _acquire_client(self, config):
+        """Release a cancelled session while its constructor drains independently."""
+        opening = asyncio.create_task(_open_chat_client(config, self.policy))
+        try:
+            return await asyncio.shield(opening)
+        except asyncio.CancelledError:
+            if opening.cancel():
+                # Keep the owner alive until it has closed the late client.
+                self.closing_clients.add(opening)
+                opening.add_done_callback(self.closing_clients.discard)
+            elif not opening.cancelled() and opening.exception() is None:
+                # Construction won the race, but the caller never received it.
+                await _finish_after_cancel(asyncio.create_task(opening.result().aclose()))
+            raise
 
     def register_tool(self, tool: Any) -> str:
         """Register one explicit host tool for subsequent attempts.
@@ -91,10 +111,9 @@ class SessionAgentFactory:
         """
         from src.tools import build_registry
         from src.tools.background_tools import BackgroundScope, get_background_manager
-        from src.session.model_selection import chat_llm_for_session
         from src.agent.runtime import AgentRuntime
         from src.product.resources.memory import WorkspaceMemory
-        from src.memory.persistent import PersistentMemory
+        from src.memory.store import MemoryStore
         from src.config.loader import load_runtime_agent_config, sanitize_session_overrides
 
         from src.tools.ppi_conversation_scope import (
@@ -117,10 +136,12 @@ class SessionAgentFactory:
             except Exception:
                 return {"status": "error", "reason": "sealed_financial_report_unavailable"}
             include_shell_tools = False
+            if attempt.background_wake:
+                return {"status": "error", "reason": "sealed_financial_report_unavailable"}
 
-        llm = chat_llm_for_session(session_config, policy=self.policy)
+        llm = await self._acquire_client(session_config)
         try:
-            pm = PersistentMemory() if sealed is None else None
+            pm = MemoryStore() if sealed is None else None
 
             session_id = attempt.session_id
             attempt_id = attempt.attempt_id
@@ -168,28 +189,45 @@ class SessionAgentFactory:
             background_scope = BackgroundScope(
                 owner_id=f"session:{session_id}", attempt_id=attempt_id
             )
+            def completed(owner, payload):
+                self._publish_background_completion(owner, payload)
+                if attempt.duplex and sealed is None and self.wake and payload["status"] != "cancelled" and not loop.is_closed():
+                    loop.call_soon_threadsafe(self.wake, session_id)
+
             background = get_background_manager(Path(self.runs_dir).parent).for_scope(
                 background_scope,
-                on_completion=self._publish_background_completion,
+                on_completion=completed,
             )
+            # A sealed turn never hands work to another turn: its seal covers this one only.
+            background.duplex = attempt.duplex and sealed is None
+            background.shell_tools = include_shell_tools
+            background.on_started = lambda data: self.event_bus.emit(session_id, "background.started", data)
             self.background_handles[session_id] = background
 
-            registry = await loop.run_in_executor(
-                _AGENT_EXECUTOR,
-                lambda: build_registry(
-                    policy=self.policy,
-                    persistent_memory=pm,
-                    include_shell_tools=include_shell_tools,
-                    agent_config=agent_config if sealed is None else None,
-                    session_id=session_id,
-                    event_callback=event_callback,
-                    warn_callback=_mcp_collision_warn,
-                    cancel_event=turn_cancel,
-                    background_manager=background,
-                    background_scope=background_scope,
-                    host_tools=list(self.host_tools.values()) if sealed is None else None,
-                ),
-            )
+            if attempt.background_wake:
+                # No discovery, MCP connections, shell, or executable tools on a wake.
+                from src.agent.tools import ToolRegistry
+                from src.product.resources.hooks import load_hooks
+
+                registry = ToolRegistry(policy=self.policy)
+                registry.hooks = load_hooks()
+            else:
+                registry = await loop.run_in_executor(
+                    _AGENT_EXECUTOR,
+                    lambda: build_registry(
+                        policy=self.policy,
+                        persistent_memory=pm,
+                        include_shell_tools=include_shell_tools,
+                        agent_config=agent_config if sealed is None else None,
+                        session_id=session_id,
+                        event_callback=event_callback,
+                        warn_callback=_mcp_collision_warn,
+                        cancel_event=turn_cancel,
+                        background_manager=background,
+                        background_scope=background_scope,
+                        host_tools=list(self.host_tools.values()) if sealed is None else None,
+                    ),
+                )
             if not ppi_conversation:
                 registry._tools.pop("calculate_ppi_indicators", None)
             briefing = ""
@@ -207,6 +245,7 @@ class SessionAgentFactory:
             recorder = runtime.begin_turn(
                 attempt_id,
                 queued_input_id=attempt.queued_input_id,
+                reporting_turns=background.reporting_turns() if attempt.background_wake else None,
                 provider=getattr(runtime_snapshot, "provider", None),
                 model=getattr(runtime_snapshot, "configured_model", None),
             )
@@ -224,18 +263,19 @@ class SessionAgentFactory:
                 registry=registry,
                 llm=llm,
                 event_callback=event_callback,
-                max_iterations=get_env_config().agent_tuning.vibe_trading_agent_max_iterations,
+                max_iterations=1 if attempt.background_wake else get_env_config().agent_tuning.vibe_trading_agent_max_iterations,
                 persistent_memory=pm,
                 cancel_event=turn_cancel,
                 background_manager=background,
                 thread_recorder=recorder,
-                queued_inputs=queued_inputs,
+                queued_inputs=None if attempt.background_wake else queued_inputs,
                 memory=WorkspaceMemory(session_workspace=str(runtime.workspace_path)),
                 **({"system_instructions": briefing} if briefing else {}),
             )
             self.active_loops[session_id] = agent
 
-            work = _AGENT_EXECUTOR.submit(
+            executor = _REPORT_EXECUTOR if attempt.background_wake else _AGENT_EXECUTOR
+            work = executor.submit(
                 agent.run,
                 user_message=attempt.prompt,
                 history=(recorder.history or None) if sealed is None else None,
@@ -247,7 +287,7 @@ class SessionAgentFactory:
                 agent.cancel()
                 # The thread keeps using the provider client and the loop
                 # registration until it returns; release them only after it does.
-                await _wait_for_thread(work, agent)
+                await _finish_after_cancel(asyncio.wrap_future(work), agent.cancel)
                 raise
             finally:
                 self.active_loops.pop(session_id, None)
@@ -283,23 +323,43 @@ class SessionAgentFactory:
 
             return result
         finally:
-            await llm.aclose()
+            closing = asyncio.create_task(llm.aclose())
+            try:
+                await asyncio.shield(closing)
+            except asyncio.CancelledError:
+                await _finish_after_cancel(closing)
+                raise
 
 
-async def _wait_for_thread(work: concurrent.futures.Future, agent: Any) -> None:
-    """Wait for cancelled agent work to leave its thread, whatever else is cancelled meanwhile.
+async def _open_chat_client(config, policy: ToolPolicy):
+    """Keep synchronous provider setup off the event loop, even on cold starts."""
+    from src.session.model_selection import chat_llm_for_session
 
-    Args:
-        work: Executor future running the agent.
-        agent: Agent to cancel again if the waiting task is cancelled once more.
-    """
-    while not work.done():
+    opening = asyncio.create_task(asyncio.to_thread(chat_llm_for_session, config, policy=policy))
+    try:
+        return await asyncio.shield(opening)
+    except asyncio.CancelledError:
+        # The constructor keeps running in its thread. Close any late client
+        # before propagating the original cancellation.
+        client = await _finish_after_cancel(opening)
+        if client is not None:
+            await _finish_after_cancel(asyncio.create_task(client.aclose()))
+        raise
+
+
+async def _finish_after_cancel(work: asyncio.Future, on_cancel: Callable[[], None] | None = None):
+    """Drain owned work even if the caller is cancelled again."""
+    while True:
         try:
-            await asyncio.shield(asyncio.wrap_future(work))
+            return await asyncio.shield(work)
         except asyncio.CancelledError:
-            agent.cancel()
-        except Exception:  # noqa: BLE001 - the caller re-raises its cancellation instead
-            return
+            if work.cancelled():
+                return None
+            if on_cancel:
+                on_cancel()
+        except Exception:  # Preserve cancellation and keep provider details out of logs.
+            logger.warning("Session work failed during cancellation")
+            return None
 
 
 def load_metrics(run_dir: Path) -> Optional[Dict[str, Any]]:

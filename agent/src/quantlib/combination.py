@@ -31,10 +31,11 @@ Rank IC is computed locally rather than by importing
 
 from __future__ import annotations
 
+from src.quantlib._panels import _check_panel, _numeric, _positive_int
 import warnings
 from collections.abc import Mapping
 from dataclasses import dataclass
-from numbers import Integral, Real
+from numbers import Real
 from typing import Any
 
 import numpy as np
@@ -70,28 +71,6 @@ class CombinationResult:
 
 
 # --- input guards (same shape as src/quantlib/neutralization.py) ---
-
-
-def _check_panel(panel: pd.DataFrame, name: str) -> None:
-    if not isinstance(panel, pd.DataFrame):
-        raise ValueError(f"{name} must be an indexed DataFrame (time x asset)")
-    if panel.empty or not panel.index.is_unique or not panel.columns.is_unique:
-        raise ValueError(f"{name} must be nonempty with unique time/asset labels")
-
-
-def _numeric(panel: pd.DataFrame, name: str) -> pd.DataFrame:
-    _check_panel(panel, name)
-    try:
-        values = panel.to_numpy(dtype=float, na_value=np.nan)
-    except (TypeError, ValueError) as exc:
-        raise ValueError(f"{name} must contain numeric values") from exc
-    values = np.where(np.isfinite(values), values, np.nan)
-    return pd.DataFrame(values, index=panel.index, columns=panel.columns)
-
-
-def _positive_int(value: Any, name: str, minimum: int = 1) -> None:
-    if isinstance(value, bool) or not isinstance(value, Integral) or value < minimum:
-        raise ValueError(f"{name} must be an integer >= {minimum}")
 
 
 def _ordered_union(labels: list[pd.Index]) -> pd.Index:
@@ -348,6 +327,7 @@ def combine_factors(
     min_assets: int = _MIN_ASSETS,
     min_periods: int = 20,
     insufficient: str = "skip",
+    diagnostics: bool = True,
 ) -> CombinationResult:
     """Combine factor panels into one composite score.
 
@@ -377,6 +357,7 @@ def combine_factors(
             for an IC observation to count.
         min_periods: Minimum IC observations required before a weight is
             estimated.
+        diagnostics: Compute research summaries. Set false for decision-only replay.
         insufficient: ``"skip"`` leaves rows before the first estimate ``NaN``
             (honest empty); ``"equal"`` falls back to equal weights there.
 
@@ -474,7 +455,7 @@ def combine_factors(
         where=denominator > 0,
     )
 
-    diagnostics: dict[str, Any] = {
+    summaries = {
         "method": method,
         # ``explicit`` is a frame for both kinds by now; ask the caller's input.
         "weights_source": (
@@ -510,7 +491,7 @@ def combine_factors(
             f"weights are re-estimated every {rebalance} observation(s); set "
             "rebalance to the holding horizon the strategy will use",
         ],
-    }
+    } if diagnostics else {}
 
     composite_frame = pd.DataFrame(composite, index=index, columns=columns)
     if index is not output_index:
@@ -519,6 +500,6 @@ def combine_factors(
     return CombinationResult(
         composite=composite_frame,
         weights=weights_frame,
-        diagnostics=diagnostics,
+        diagnostics=summaries,
         method=method,
     )

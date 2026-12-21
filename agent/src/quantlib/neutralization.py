@@ -8,6 +8,7 @@ verify their publication dates. No returns or labels are used for selection.
 
 from __future__ import annotations
 
+from src.quantlib._panels import _check_panel, _numeric, _positive_int
 from collections.abc import Mapping
 from dataclasses import dataclass
 from numbers import Integral, Real
@@ -38,23 +39,6 @@ class FactorPCAResult:
     diagnostics: list[dict[str, Any]]
 
 
-def _check_panel(panel: pd.DataFrame, name: str) -> None:
-    if not isinstance(panel, pd.DataFrame):
-        raise ValueError(f"{name} must be an indexed DataFrame (time x asset)")
-    if panel.empty or not panel.index.is_unique or not panel.columns.is_unique:
-        raise ValueError(f"{name} must be nonempty with unique time/asset labels")
-
-
-def _numeric(panel: pd.DataFrame, name: str) -> pd.DataFrame:
-    _check_panel(panel, name)
-    try:
-        values = panel.to_numpy(dtype=float, na_value=np.nan)
-    except (TypeError, ValueError) as exc:
-        raise ValueError(f"{name} must contain numeric values") from exc
-    values = np.where(np.isfinite(values), values, np.nan)
-    return pd.DataFrame(values, index=panel.index, columns=panel.columns)
-
-
 def _aligned(panel: pd.DataFrame, reference: pd.DataFrame) -> pd.DataFrame:
     return panel.reindex(index=reference.index, columns=reference.columns)
 
@@ -67,11 +51,6 @@ def _mask(mask: pd.DataFrame | None, reference: pd.DataFrame) -> np.ndarray:
     if not aligned.isin([True, False]).all().all():
         raise ValueError("mask must have boolean values for every factor time/asset")
     return aligned.to_numpy(dtype=bool)
-
-
-def _positive_int(value: int, name: str, minimum: int = 1) -> None:
-    if isinstance(value, bool) or not isinstance(value, Integral) or value < minimum:
-        raise ValueError(f"{name} must be an integer >= {minimum}")
 
 
 def _mapping(value: Mapping[str, pd.DataFrame], name: str) -> None:
