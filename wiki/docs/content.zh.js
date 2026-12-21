@@ -32,9 +32,9 @@ export const DOCS_STRUCTURE = [
             title: "0.1.20 包含什么",
             body: `
               <ul>
-                <li><strong>27 个行情数据源</strong>，一次调用即可，每个市场各有一条回退链。多数市场不需要任何 API key。</li>
+                <li><strong>25 个行情数据源</strong>，一次调用即可，每个市场各有一条回退链。多数市场不需要任何 API key。</li>
                 <li><strong>13 个回测引擎</strong>：A 股、全球股票、印度、韩国、越南、台湾、巴西、阿根廷、加密货币、国内期货、海外期货、外汇和一个用于跨市场组合的复合引擎，另有一个期权组合引擎。</li>
-                <li><strong>92 个金融技能</strong>，分 9 类；<strong>31 个多智能体团队预设</strong>，用于投委会式研究。</li>
+                <li><strong>87 个金融技能</strong>，分 9 类；<strong>31 个多智能体团队预设</strong>，用于投委会式研究。</li>
                 <li><strong>Alpha Zoo</strong>：478 个现成因子，一条命令即可在你的股票池上评测。</li>
                 <li><strong>86 个 MCP 工具</strong>，供其他智能体调用。</li>
                 <li><strong>20 个券商连接器</strong>，默认只读；另有只读的多券商持仓页。</li>
@@ -87,7 +87,7 @@ vibe-trading</code></pre>
             body: `
               <p>在交互会话里直接提问，或者执行一条指令后退出：</p>
               <pre><code>vibe-trading run -p "回测 BTC-USDT 2024 年 20/50 均线策略，总结收益和回撤"</code></pre>
-              <p>智能体会取 K 线、写策略、跑回测，再用回测指标作答。这次运行的代码、成交和指标都留在本地磁盘；<code>vibe-trading --list</code> 可以查看历史运行。</p>
+              <p>智能体会取 K 线、写策略、跑回测，再用回测指标作答。这次运行的代码、成交和指标都留在本地磁盘；<code>vibe-trading list</code> 可以查看历史运行。</p>
             `
           },
           {
@@ -367,8 +367,8 @@ pip install -U vibe-trading-ai</code></pre>
                 <li><code>artifacts/validation.json</code>、<code>risk_xray.json</code>——验证结果和风险拆解。</li>
                 <li><code>logs/</code>——引擎输出，运行超时也会保留。</li>
               </ul>
-              <pre><code>vibe-trading --list
-vibe-trading --show RUN_ID
+              <pre><code>vibe-trading list
+vibe-trading show RUN_ID
 vibe-trading --code RUN_ID
 vibe-trading --pine RUN_ID     # 导出 TradingView Pine Script
 vibe-trading --trace RUN_ID    # 回放智能体的每一步</code></pre>
@@ -382,6 +382,7 @@ vibe-trading --trace RUN_ID    # 回放智能体的每一步</code></pre>
                 <li><strong>持久记忆</strong>存在 <code>~/.vibe-trading/memory/</code>，跨会话保留偏好和结论（<code>/memory</code>、<code>vibe-trading memory</code>）。</li>
                 <li>用 <code>/search</code> 全文<strong>搜索</strong>所有历史会话；用 <code>/history</code> 恢复其中一个。</li>
                 <li><strong>研究目标</strong>（<code>/goal</code>）跨多次运行保存一个较大的研究问题、它的证据和进度。</li>
+                <li><strong>研究项目</strong>跨会话保存想法（假设、策略、因子）、带日期的笔记及其依据的运行，存放在 <code>~/.vibe-trading/projects/</code>。在网页对话和交互式 CLI 里，第一次研究保存会把会话关联到对应项目；你也可以自己关联或解除关联，这样会锁定关联（<code>vibe-trading project attach</code>、<code>--project</code>）。已保存的记录是以前的工作，不是新回答的证据；只有充分且新鲜的市场状态证据才会让已存策略被推荐。</li>
                 <li>可安全重启：被重启打断的运行会记录为"已中断"，并保留已经输出的文字。</li>
               </ul>
             `
@@ -517,20 +518,20 @@ vibe-trading --trace RUN_ID    # 回放智能体的每一步</code></pre>
             id: "run",
             title: "运行预设",
             body: `
-              <pre><code>vibe-trading --swarm-presets
-vibe-trading --swarm-inspect investment_committee
-vibe-trading --swarm-run investment_committee '{"topic":"BTC 走势展望"}'</code></pre>
-              <p>变量以一个 JSON 对象传入。交互终端里用 <code>/swarm</code>；Web 界面会实时显示每个成员的进度。</p>
+              <pre><code>vibe-trading desk presets
+vibe-trading desk inspect investment_committee
+vibe-trading desk run investment_committee '{"target":"TSLA","market":"US"}'</code></pre>
+              <p>变量以一个 JSON 对象传入。交互终端里用 <code>/desk</code>；Web 界面会实时显示每个成员的进度。</p>
             `
           },
           {
             id: "manage",
             title: "管理运行",
             body: `
-              <pre><code>vibe-trading --swarm-list
-vibe-trading --swarm-show RUN_ID
-vibe-trading --swarm-cancel RUN_ID
-vibe-trading --swarm-retry RUN_ID --swarm-resume   # 保留已完成的任务</code></pre>
+              <pre><code>vibe-trading desk runs
+vibe-trading desk show RUN_ID
+vibe-trading desk cancel RUN_ID
+vibe-trading desk retry RUN_ID --resume   # 保留已完成的任务</code></pre>
             `
           },
           {
@@ -552,7 +553,7 @@ vibe-trading --swarm-retry RUN_ID --swarm-resume   # 保留已完成的任务</c
         id: "tools/data-sources",
         title: "数据源",
         description: "哪个数据源服务哪个市场、代码格式、如何指定数据源。",
-        lead: "一次 get_market_data 调用可以用到 27 个数据源。source 设为 auto 时，每个代码按所属市场路由，沿该市场的回退链依次尝试，最不容易封禁你的数据源排在最前。",
+        lead: "一次 get_market_data 调用可以用到 25 个数据源。source 设为 auto 时，每个代码按所属市场路由，沿该市场的回退链依次尝试，最不容易封禁你的数据源排在最前。",
         sections: [
           {
             id: "providers",
@@ -578,7 +579,7 @@ vibe-trading --swarm-retry RUN_ID --swarm-resume   # 保留已完成的任务</c
               <p>以下数据源只在你点名时使用：<code>gildata</code>（需先启用聚源行情）、<code>nobitex</code> / <code>wallex</code>（伊朗托曼计价交易对）。设置 <code>MARKET_DATA_ORDER_&lt;MARKET&gt;</code>（例如 <code>MARKET_DATA_ORDER_US_EQUITY</code>）可以调整某条链的顺序。</p>
               <p>基础安装包含使用标准库 HTTP 的腾讯行情加载器和 AKShare。BaoStock 是可选的免 token TCP 日线数据源，可用 <code>pip install --upgrade "vibe-trading-ai[ashare]"</code> 安装；原先只安装基础包的 uv tool 用户可运行 <code>uv tool install --force --python 3.12 "vibe-trading-ai[ashare]"</code>。自动回退会跳过缺少可选 SDK 的加载器。</p>
               <p>uv tool 的 <code>--force</code> 会重建现有工具环境。添加 <code>ashare</code> 时须保留原先使用的其他 extra（例如 <code>"vibe-trading-ai[ashare,deepseek]"</code>），并在命令中重复原有的 <code>--with</code> 参数，以保留这些附加依赖。</p>
-              <p>旧版 <code>mootdx</code> 加载器也仅供显式指定：它已退出自动回退链，基础安装和 <code>ashare</code> extra 都不包含它。安装 SDK 并不能保证与 TDX 服务器协议兼容。东方财富相关请求遇到限流时，可使用 <code>source: "auto"</code>，或选择可用的 <code>tencent</code>、<code>baostock</code> 等替代源。启动预检只覆盖部分服务，不会列出所有可选加载器；SDK 已安装也不代表远端服务当前可用。</p>
+              <p>东方财富相关请求遇到限流时，可使用 <code>source: "auto"</code>，或选择可用的 <code>tencent</code>、<code>baostock</code> 等替代源。启动预检只覆盖部分服务，不会列出所有可选加载器；SDK 已安装也不代表远端服务当前可用。</p>
             `
           },
           {
@@ -659,18 +660,18 @@ vibe-trading run -p "分析我的交易行为，提炼我的影子策略，并�
             id: "library",
             title: "技能库",
             body: `
-              <p>共 89 个技能，分 9 类：</p>
+              <p>共 86 个技能，分 9 类：</p>
               <table>
                 <thead><tr><th>类别</th><th>数量</th></tr></thead>
                 <tbody>
-                  <tr><td>分析</td><td>24</td></tr>
+                  <tr><td>分析</td><td>22</td></tr>
                   <tr><td>策略</td><td>20</td></tr>
                   <tr><td>工具</td><td>11</td></tr>
-                  <tr><td>数据源</td><td>9</td></tr>
+                  <tr><td>数据源</td><td>7</td></tr>
                   <tr><td>资产类别</td><td>9</td></tr>
                   <tr><td>资金流</td><td>8</td></tr>
-                  <tr><td>加密货币</td><td>7</td></tr>
-                  <tr><td>研究</td><td>3</td></tr>
+                  <tr><td>加密货币</td><td>6</td></tr>
+                  <tr><td>研究</td><td>2</td></tr>
                   <tr><td>风险分析</td><td>1</td></tr>
                 </tbody>
               </table>
@@ -845,9 +846,8 @@ vibe-trading connector check</code></pre>
                   <tr><td><code>connector</code></td><td>券商连接器配置档与连接</td></tr>
                   <tr><td><code>portfolio</code></td><td>只读的多券商持仓</td></tr>
                   <tr><td><code>alpha</code></td><td>Alpha Zoo：<code>list</code>、<code>show</code>、<code>bench</code>、<code>compare</code>、<code>export-manifest</code></td></tr>
-                  <tr><td><code>hypothesis</code></td><td>假设登记簿：<code>list</code>、<code>show</code>、<code>invalidate</code></td></tr>
                   <tr><td><code>playbook</code></td><td>定时研究模板</td></tr>
-                  <tr><td><code>strategy-evidence</code></td><td>根据回测运行刷新策略证据</td></tr>
+                  <tr><td><code>project</code></td><td>研究项目：<code>list</code>、<code>show</code>、<code>search</code>、<code>create</code>、<code>archive</code>、<code>note</code>、<code>link</code>、<code>refresh</code>、<code>adapt</code>、<code>scan</code>、<code>enable</code>、<code>disable</code>、<code>attach</code>、<code>detach</code></td></tr>
                 </tbody>
               </table>
             `
@@ -861,8 +861,9 @@ vibe-trading -f prompt.txt          # 从文件读取指令
 vibe-trading --json -p "指令"       # 机器可读的输出
 vibe-trading --continue RUN_ID "追问"
 vibe-trading --upload report.pdf
-vibe-trading --list                 # 运行列表；另有 --show、--code、--pine、--trace RUN_ID
+vibe-trading list                 # 运行列表；另有 show、--code、--pine、--trace RUN_ID
 vibe-trading --sessions             # 会话列表；--session-chat SESSION_ID 继续某个会话
+vibe-trading --project PROJECT_ID -p "指令"     # 在研究项目中工作（锁定关联）；--continue、--session-chat 同样可用
 vibe-trading --skills
 vibe-trading --max-iter 40 -p "指令"</code></pre>
             `
@@ -878,7 +879,7 @@ vibe-trading --max-iter 40 -p "指令"</code></pre>
                   <tr><td><code>/model</code></td><td>切换服务商和模型</td></tr>
                   <tr><td><code>/memory</code>、<code>/history</code>、<code>/search</code></td><td>记忆、历史会话、全文搜索</td></tr>
                   <tr><td><code>/goal</code></td><td>开始或查看研究目标</td></tr>
-                  <tr><td><code>/swarm</code>、<code>/skill</code></td><td>团队预设、技能</td></tr>
+                  <tr><td><code>/desk</code>、<code>/skill</code></td><td>团队预设、技能</td></tr>
                   <tr><td><code>/show</code>、<code>/pine</code>、<code>/export</code></td><td>查看运行、导出 Pine Script、导出会话</td></tr>
                   <tr><td><code>/journal</code>、<code>/shadow</code></td><td>交割单分析、影子账户</td></tr>
                   <tr><td><code>/comps</code>、<code>/dcf</code>、<code>/attrib</code>、<code>/memo</code>、<code>/earnings</code>、<code>/screen</code></td><td>机构研究</td></tr>
@@ -896,7 +897,7 @@ vibe-trading --max-iter 40 -p "指令"</code></pre>
         id: "reference/mcp-server",
         title: "MCP 服务",
         description: "把 Vibe-Trading 的工具提供给 Claude Desktop、Cursor、OpenClaw 等 MCP 客户端。",
-        lead: "vibe-trading-mcp 作为 MCP 客户端的 stdio 子进程运行，提供 86 个工具。研究类工具不需要模型 key；run_swarm 需要。",
+        lead: "vibe-trading-mcp 作为 MCP 客户端的 stdio 子进程运行，提供 77 个工具。研究类工具不需要模型 key；run_desk 需要。",
         sections: [
           {
             id: "config",
@@ -921,9 +922,9 @@ vibe-trading --max-iter 40 -p "指令"</code></pre>
                 <li><strong>研究</strong>：技能、研究目标、网页搜索、网址与文档阅读、文件读写。</li>
                 <li><strong>行情</strong>：<code>get_market_data</code>，以及 22 个基本面与资金流工具。</li>
                 <li><strong>分析</strong>：回测、因子分析、Alpha Zoo、期权、形态识别、技术指标、情绪、盘口深度、quantlib 函数、现金流业绩。</li>
-                <li><strong>策略</strong>：列出、查询和刷新策略证据。</li>
+                <li><strong>研究项目</strong>：<code>project</code> 搜索想法及其市场状态证据、读取带版本的笔记；<code>project_write</code> 只用于改编策略或重建其市场状态证据。</li>
                 <li><strong>券商</strong>：<code>trading_connections</code>、<code>trading_check</code>、账户、持仓、订单、报价和历史——只读。</li>
-                <li><strong>团队与运行</strong>：预设、<code>run_swarm</code>、状态、结果、重试。</li>
+                <li><strong>团队与运行</strong>：预设、<code>run_desk</code>、状态、结果、重试。</li>
                 <li><strong>影子账户</strong>：交割单分析、规则提炼、影子回测、报告。</li>
               </ul>
               <p>在所有 MCP 传输方式下，Shell 类工具默认关闭，除非传 <code>--enable-shell-tools</code> 或设置 <code>VIBE_TRADING_ENABLE_SHELL_TOOLS=1</code>。</p>
@@ -947,7 +948,8 @@ vibe-trading --max-iter 40 -p "指令"</code></pre>
                 <li><strong>持仓</strong>——汇总各券商连接的只读持仓。</li>
                 <li><strong>Alpha Zoo</strong>——浏览、评测和对比因子。</li>
                 <li><strong>期权</strong>实验室与<strong>相关性</strong>状态。</li>
-                <li><strong>定时</strong>——周期性研究任务。</li>
+                <li><strong>项目</strong>——研究项目及其想法、市场状态证据、带版本的笔记和关联的运行。</li>
+                <li><strong>定时</strong>——周期性研究任务，可指定在某个研究项目中运行。</li>
                 <li><strong>设置</strong>——模型、数据源、IM 渠道和 API key。</li>
               </ul>
             `
@@ -964,6 +966,7 @@ vibe-trading --max-iter 40 -p "指令"</code></pre>
             title: "IM 渠道",
             body: `
               <p>WebSocket、Telegram、Slack、Discord、Matrix、WhatsApp、Signal、QQ/NapCat、微信/企业微信、飞书/Lark、钉钉、Microsoft Teams、邮件和 Mochat 共用同一套会话。在设置 → IM 渠道里配置和启动，或使用 <code>vibe-trading channels status | start | stop</code>。不在渠道 <code>allow_from</code> 名单里的发送者会在私聊里收到一个配对码，在你用 <code>vibe-trading channels pairing approve</code> 批准之前，其消息都会被忽略。</p>
+              <p>IM 会话只有在明确要求时才关联研究项目。群聊里所有人共用一个会话，因此关联的项目对整个群聊生效。</p>
             `
           },
           {
@@ -988,9 +991,11 @@ vibe-trading playbook create premarket-brief</code></pre>
                   <tr><td><code>POST /sessions/{id}/cancel</code></td><td>停止正在进行的运行</td></tr>
                   <tr><td><code>GET /runs</code>、<code>GET /runs/{run_id}</code></td><td>运行记录</td></tr>
                   <tr><td><code>POST /upload</code></td><td>上传文档、数据文件或图片</td></tr>
-                  <tr><td><code>POST /swarm/runs</code></td><td>启动团队运行</td></tr>
+                  <tr><td><code>POST /api/desk/runs</code></td><td>启动团队运行</td></tr>
                   <tr><td><code>POST /alpha/bench</code></td><td>启动 Alpha Zoo 评测</td></tr>
                   <tr><td><code>/scheduled-runs</code></td><td>定时任务与模板</td></tr>
+                  <tr><td><code>/api/projects</code></td><td>研究项目、想法、笔记、关联、证据刷新与衰减扫描</td></tr>
+                  <tr><td><code>PUT /sessions/{id}/project</code></td><td>为会话关联（锁定）或解除研究项目</td></tr>
                   <tr><td><code>POST /live/halt</code>、<code>POST /live/resume</code></td><td>紧急停止</td></tr>
                 </tbody>
               </table>
