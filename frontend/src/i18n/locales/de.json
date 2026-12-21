@@ -3492,7 +3492,10 @@
       "hint": "Nur vollständige Snapshots; Änderungen können Ein- und Auszahlungen enthalten.",
       "fxGap": "Bei zwischengespeicherten oder unbestätigten Wechselkursen bleibt eine Lücke im Diagramm. Diese Werte werden vom Vergleich ausgeschlossen.",
       "count": "{{count}} vollständige Snapshots",
-      "empty": "Der Verlauf beginnt nach der ersten vollständigen Aktualisierung"
+      "empty": "Der Verlauf beginnt nach der ersten vollständigen Aktualisierung",
+      "nativeHint": "Werte in {{currency}} gemeldet, ohne Umrechnung. Änderungen enthalten Ein- und Auszahlungen: keine Rendite und kein TWR.",
+      "nativeOnly": "Kein Verlauf in {{currency}}. Diese Momentaufnahmen sind in {{currencies}} bewertet und enthalten keinen Wechselkurs.",
+      "mixed": "Momentaufnahmen mit mehreren Währungen ohne Wechselkurs haben keine Gesamtsumme und bleiben als Lücken."
     },
     "credentials": {
       "title": "Verbindungen und Zugangsdaten",

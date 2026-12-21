@@ -972,6 +972,37 @@ describe("Portfolio page", () => {
     expect(within(row).getByText(/300\.00/)).toBeInTheDocument();
   });
 
+  it.each(["ARS", "CLP"])("charts native %s history without a rate and leaves mixed units as gaps", async (currency) => {
+    const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(640);
+    mocked.getPortfolioSettings.mockResolvedValue({ ...portfolioConfiguration, settings: { ...portfolioConfiguration.settings, display_currency: currency } });
+    mocked.getPortfolio.mockResolvedValue({ status: "ok", snapshot: { ...snapshot, display_currency: currency,
+      totals: { usd: 0, cny: 0, display: 5000, native_by_currency: { [currency]: 5000 } } } });
+    const native = (id: string, value: string, extra = {}) => ({ id, created_at: snapshot.created_at, complete: 1,
+      total_usd: null, total_cny: null, native_totals: { [currency]: value }, mixed_valuation: false, ...extra });
+    mocked.getPortfolioHistory.mockResolvedValue({ status: "ok", history: [
+      native("recovered", "4000", { recovered: true }), native("mixed", "4500", { mixed_valuation: true }), native("now", "5000"),
+    ] });
+    try {
+      render(<Portfolio />);
+      await waitFor(() => expect(chartOptions.mock.calls.some(([option]) => option.series?.[0]?.type === "line")).toBe(true));
+      const chart = chartOptions.mock.calls.map(([option]) => option).find(option => option.series?.[0]?.type === "line");
+      expect(chart.series[0].data).toEqual([4000, null, 5000]);
+      const format = (value: number) => new Intl.NumberFormat(i18n.language || "en", { style: "currency", currency, maximumFractionDigits: 2 }).format(value);
+      expect(chart.tooltip.formatter([{ dataIndex: 0 }])).toContain(format(4000));
+      expect(screen.getByText(i18n.t("portfolio.history.nativeHint", { currency }))).toBeVisible();
+      expect(screen.getByText(i18n.t("portfolio.history.mixed"))).toBeVisible();
+    } finally { width.mockRestore(); }
+  });
+
+  it("does not draw a zero line when native history has no rate for the display currency", async () => {
+    mocked.getPortfolioHistory.mockResolvedValue({ status: "ok", history: [
+      { id: "native", created_at: snapshot.created_at, complete: 1, total_usd: null, total_cny: null, native_totals: { ARS: "5000" }, mixed_valuation: false },
+    ] });
+    render(<Portfolio />);
+    expect(await screen.findByText(i18n.t("portfolio.history.nativeOnly", { currency: "USD", currencies: "ARS" }))).toBeVisible();
+    expect(chartOptions.mock.calls.some(([option]) => option.series?.[0]?.type === "line")).toBe(false);
+  });
+
   it.each(["USD", "CNY", "HKD", "SGD"])("shows holdings, PnL and history in %s", async (currency) => {
     const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(640);
     mocked.getPortfolioSettings.mockResolvedValue({ ...portfolioConfiguration, settings: { ...portfolioConfiguration.settings, display_currency: currency } });

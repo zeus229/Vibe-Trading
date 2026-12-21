@@ -2,6 +2,20 @@
 
 Latest upstream sync: v0.1.21 (2026-12-21, next section). Previous deployed sync: 2026-12-03, upstream v0.1.20 `7ee39fc034287a390dc6e5da4b6095f779660f2b`, fork PR #103, original deployment `a41d8b75b53b8b339aa24fa94919484039900e96` (now rollback; see current production below). Older entries below are historical, not current deployment or pending-work instructions.
 
+## Native-currency history (2026-12-21, candidate, not deployed)
+
+`PortfolioStore.history` projects `totals.native_by_currency` as `native_totals`, nulls the converted totals of
+those rows and flags `mixed_valuation`. `HistoryChart` draws them. No return, TWR or FX is computed, and Asistente
+Casa stays the owner of the canonical performance history.
+
+- **Recovery.** Upstream `recover_legacy` is used unchanged: interactive, one snapshot at a time, one owner
+  confirmation each. `history` now lets a verified row join the current series, only for sources that need no login
+  evidence and only when every identity field it recorded agrees. Upstream breaks the series at that point.
+- **Versions 2 and 3 stay excluded.** 92 of their 98 complete captures reconcile internally, but none records how
+  pending settlements were treated (fixed in #84). Some differ by 3% to 6% from the canonical daily value.
+- **Upstreamable:** the native projection, the mixed-unit gap, the chart and the series rule. Not upstreamable yet:
+  `NATIVE_CURRENCY_CONNECTORS`, a hardcoded connector map. Upstream would need a profile capability instead.
+
 ## Sync to upstream v0.1.21 (2026-12-21)
 
 Upstream tag `v0.1.21` = `8f0b16649b0f65b907e56e75d557acc45e01443b` merged over fork main `58121dce`

@@ -3492,7 +3492,10 @@
       "hint": "Apenas instantâneos completos; as alterações podem incluir fluxos de caixa.",
       "fxGap": "Quando a cotação está em cache ou não foi confirmada, o gráfico fica com uma lacuna e o saldo é excluído da comparação.",
       "count": "Instantâneos completos {{count}}",
-      "empty": "O histórico começa após uma atualização completa"
+      "empty": "O histórico começa após uma atualização completa",
+      "nativeHint": "Valores informados em {{currency}}, sem conversão. As variações incluem depósitos e retiradas: não é um retorno nem TWR.",
+      "nativeOnly": "Sem histórico em {{currency}}. Estes registros estão avaliados em {{currencies}} e não guardam uma taxa de câmbio.",
+      "mixed": "Registros que misturam moedas sem taxa de câmbio não têm um total único e aparecem como lacunas."
     },
     "credentials": {
       "title": "Conexões e credenciais",

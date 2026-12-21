@@ -3454,7 +3454,10 @@
       "hint": "Yalnızca eksiksiz görüntüler; değişimler nakit akışlarını içerebilir.",
       "fxGap": "Önbellekteki veya doğrulanmamış kurlar grafikte boşluk bırakır. Bu bakiyeler karşılaştırmaya dahil edilmez.",
       "count": "{{count}} eksiksiz görüntü",
-      "empty": "Geçmiş, eksiksiz bir yenilemeden sonra başlar"
+      "empty": "Geçmiş, eksiksiz bir yenilemeden sonra başlar",
+      "nativeHint": "Değerler {{currency}} cinsinden bildirildi, dönüştürme yok. Değişimler para giriş ve çıkışlarını içerir: getiri veya TWR değildir.",
+      "nativeOnly": "{{currency}} için geçmiş yok. Bu anlık görüntüler {{currencies}} cinsinden değerlendi ve döviz kuru içermiyor.",
+      "mixed": "Döviz kuru olmadan para birimlerini karıştıran anlık görüntülerin tek bir toplamı yoktur; boşluk olarak gösterilir."
     },
     "credentials": {
       "title": "Bağlantılar ve kimlik bilgileri",

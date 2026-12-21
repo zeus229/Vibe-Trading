@@ -269,6 +269,12 @@ export interface PortfolioHistoryPoint {
   id: string;
   created_at: string;
   complete: number;
+  /** Totals of sources valued in their own currency. Converted totals are then null. */
+  native_totals?: Record<string, string>;
+  /** Units that cannot be added: no single amount is the portfolio total. */
+  mixed_valuation?: boolean;
+  /** The owner verified the original source of this older snapshot. */
+  recovered?: boolean;
   total_usd: string | null;
   total_cny: string | null;
   fx_stale?: boolean;

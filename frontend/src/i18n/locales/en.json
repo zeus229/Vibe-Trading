@@ -3492,7 +3492,10 @@
       "hint": "Complete snapshots only; changes may include cash flows.",
       "fxGap": "Gaps mark cached or unconfirmed exchange rates. Those balances are excluded from comparisons.",
       "count": "{{count}} complete snapshots",
-      "empty": "History begins after a complete refresh"
+      "empty": "History begins after a complete refresh",
+      "nativeHint": "Values reported in {{currency}}, without conversion. Changes include deposits and withdrawals: this is not a return or TWR.",
+      "nativeOnly": "No history in {{currency}}. These snapshots are valued in {{currencies}} and hold no exchange rate.",
+      "mixed": "Snapshots that mix currencies without an exchange rate have no single total and are left as gaps."
     },
     "credentials": {
       "title": "Connections and credentials",
