@@ -2,10 +2,11 @@
 
 Latest upstream sync: v0.1.21 (2026-12-21, next section). Previous deployed sync: 2026-12-03, upstream v0.1.20 `7ee39fc034287a390dc6e5da4b6095f779660f2b`, fork PR #103, original deployment `a41d8b75b53b8b339aa24fa94919484039900e96` (now rollback; see current production below). Older entries below are historical, not current deployment or pending-work instructions.
 
-## Native-currency history (2026-12-21, candidate, not deployed)
+## Native-currency history (2026-12-21)
 
 `PortfolioStore.history` projects `totals.native_by_currency` as `native_totals`, nulls the converted totals of
-those rows and flags `mixed_valuation`. `HistoryChart` draws them. No return, TWR or FX is computed, and Asistente
+those rows and flags `mixed_valuation`. `HistoryChart` draws them on a time axis, so spacing is real elapsed time and
+missing evidence stays a gap. No return, TWR or FX is computed, and Asistente
 Casa stays the owner of the canonical performance history.
 
 - **Recovery.** Upstream `recover_legacy` is used unchanged: interactive, one snapshot at a time, one owner

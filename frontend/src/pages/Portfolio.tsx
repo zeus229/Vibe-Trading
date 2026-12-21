@@ -917,6 +917,14 @@ function AllocationPie({ title, data, centerLabel, onSelect, currency, fx, note,
   </div>;
 }
 
+/** Show the clock only when the whole series fits in two days, where dates would repeat. */
+function axisTime(at: number, rows: PortfolioHistoryPoint[]) {
+  const times = rows.map(row => Date.parse(row.created_at));
+  const short = Math.max(...times) - Math.min(...times) < 2 * 86_400_000;
+  return new Date(at).toLocaleString(uiLocale(), { month: "numeric", day: "numeric",
+    ...(short ? { hour: "2-digit", minute: "2-digit" } as const : {}) });
+}
+
 function historyValue(row: PortfolioHistoryPoint, currency: string) {
   if (row.native_totals) {
     const native = row.mixed_valuation ? null : row.native_totals[currency];
@@ -958,9 +966,10 @@ function HistoryChart({ history, currency = "USD" }: { history: PortfolioHistory
           return `${dateTime(row.created_at)}<br/>${money(value, currency)}`;
         },
       },
-      xAxis: { type: "category", boundaryGap: false, data: rows.map((row) => new Date(row.created_at).toLocaleString(uiLocale(), { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })), axisLabel: { color: theme.textColor, hideOverlap: true }, axisLine: { lineStyle: { color: theme.gridColor } } },
+      // Snapshots are irregular: space them by elapsed time, not by position.
+      xAxis: { type: "time", axisLabel: { color: theme.textColor, hideOverlap: true, formatter: (at: number) => axisTime(at, rows) }, axisLine: { lineStyle: { color: theme.gridColor } } },
       yAxis: { type: "value", scale: true, axisLabel: { color: theme.textColor, formatter: (v: number) => compactMoney(v, currency) }, splitLine: { lineStyle: { color: theme.gridColor, opacity: 0.45 } } },
-      series: [{ type: "line", data: rows.map(row => historyValue(row, currency)), connectNulls: false, smooth: false, symbol: rows.length < 30 || rows.some(row => historyValue(row, currency) == null) ? "circle" : "none", lineStyle: { width: 2, color: "#4f6edb" }, itemStyle: { color: "#4f6edb" }, areaStyle: { color: "rgba(79,110,219,0.10)" } }],
+      series: [{ type: "line", data: rows.map(row => [Date.parse(row.created_at), historyValue(row, currency)]), connectNulls: false, smooth: false, symbol: rows.length < 30 || rows.some(row => historyValue(row, currency) == null) ? "circle" : "none", lineStyle: { width: 2, color: "#4f6edb" }, itemStyle: { color: "#4f6edb" }, areaStyle: { color: "rgba(79,110,219,0.10)" } }],
     });
     return () => mounted.dispose();
   }, [history, dark, instance.language, currency, unavailable]);
