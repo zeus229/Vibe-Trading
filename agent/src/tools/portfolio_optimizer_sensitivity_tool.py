@@ -111,6 +111,7 @@ class PortfolioOptimizerSensitivityTool(BaseTool):
     """Compare current-portfolio optimizer outputs across parameter choices."""
 
     name = "portfolio_optimize_sensitivity"
+    catalog_summary = "Compare portfolio_optimize results across lookbacks, weight caps and turnover penalties."
     description = (
         "Read-only sensitivity analysis for the current Asistente Casa ARS portfolio. "
         "Compares optimizer target weights across lookbacks, optional per-name caps, "
@@ -141,7 +142,11 @@ class PortfolioOptimizerSensitivityTool(BaseTool):
                 "items": {"type": "number", "minimum": 0.0},
                 "description": "Only used by turnover_aware; default [0,0.001,0.005,0.01,0.05].",
             },
-            "risk_aversion": {"type": "number", "minimum": 0.0},
+            "risk_aversion": {
+                "type": "number",
+                "minimum": 0.0,
+                "description": "Variance penalty for mean_variance and turnover_aware; default 1.",
+            },
         },
         "required": [],
     }

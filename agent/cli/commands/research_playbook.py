@@ -7,6 +7,8 @@ import json
 import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from cli.commands.common import queue_prompt
+
 _HELP_TOKENS = frozenset({"help", "-h", "--help", "?"})
 _LIST_TOKENS = frozenset({"list", "ls", "all"})
 _VAR_TOKEN_RE = re.compile(r"^([A-Za-z0-9_]+)=(.*)$")
@@ -108,6 +110,7 @@ def build_job_from_playbook(
     timezone: Any = _KEEP_TZ,
     variables: Optional[Dict[str, str]] = None,
     job_id: Optional[str] = None,
+    project_id: Optional[str] = None,
     delivery_target_ref: Optional[str] = None,
     delivery_format: Optional[str] = None,
     protect_pdf: bool = False,
@@ -121,6 +124,7 @@ def build_job_from_playbook(
             force UTC.
         variables: Placeholder overrides.
         job_id: Explicit authorable job ID, or None for a generated ID.
+        project_id: Optional project for each briefing and its note revisions.
         delivery_target_ref: Configured delivery destination reference.
         delivery_format: Email format, html or pdf. None keeps plain text.
         protect_pdf: Whether to encrypt a PDF email report. Requires a configured email PDF
@@ -135,23 +139,7 @@ def build_job_from_playbook(
             imported.
     """
     from src.scheduled_research.playbooks import build_job
-
-    if job_id:
-        # The CLI writes the store directly and bypasses every route, so the
-        # shared id rule the REST surfaces enforce has to be enforced here.
-        from src.scheduling.system_jobs import (
-            JOB_ID_RULE_MESSAGE,
-            is_safe_job_id,
-            is_system_job_id,
-        )
-
-        if is_system_job_id(job_id):
-            return None, (
-                f"job id {job_id!r} is reserved for protected system jobs; "
-                "the 'system:' prefix cannot be authored"
-            )
-        if not is_safe_job_id(job_id):
-            return None, JOB_ID_RULE_MESSAGE
+    from src.scheduled_research.service import _validate_job_id, check_review_project
 
     kwargs: Dict[str, Any] = {
         "variables": variables or {},
@@ -166,23 +154,22 @@ def build_job_from_playbook(
     if job_id:
         kwargs["job_id"] = job_id
     try:
-        if protect_pdf:
-            from src.scheduled_research.service import email_pdf_password_configured
-
-            if not email_pdf_password_configured():
-                raise ValueError("PDF protection requested but no PDF password is configured")
-        return build_job(slug, **kwargs), None
+        _validate_job_id(job_id or None)
+        check_review_project(project_id)
+        job = build_job(slug, **kwargs)
+        job.project_id = project_id
+        return job, None
     except (ValueError, OSError) as exc:
         # PlaybookError and PlaybookNotFoundError both subclass ValueError.
         return None, str(exc)
 
 
 def _persist(job: Any) -> Optional[str]:
-    """Upsert ``job`` into the shared store. Returns an error message or None."""
-    from src.scheduled_research.store import ScheduledResearchJobStore
+    """Insert ``job`` into the shared store. Returns an error message or None."""
+    from src.scheduled_research.store import default_store
 
     try:
-        ScheduledResearchJobStore().upsert(job)
+        default_store().create(job)
     except Exception as exc:  # noqa: BLE001 — surfaced as one line, never a traceback
         return f"{type(exc).__name__}: {exc}"
     return None
@@ -191,17 +178,17 @@ def _persist(job: Any) -> Optional[str]:
 def _scheduler_enabled() -> bool:
     """Return whether the background executor is switched on for this install."""
     try:
-        from src.config.accessor import get_env_config
+        from src.scheduled_research.executor import scheduler_enabled_from_env
 
-        return bool(get_env_config().agent_tuning.vibe_trading_enable_scheduler)
+        return scheduler_enabled_from_env()
     except Exception:  # noqa: BLE001 — a config problem must not break the print
         return False
 
 
-def _schedule_note(job: Any) -> str:
+def _schedule_note() -> str:
     """Return the one-line caveat printed after a job is stored."""
     if _scheduler_enabled():
-        return "The scheduler is enabled; the API server will fire this job."
+        return "The scheduler is enabled. Keep the API server running and verify execution in Automations."
     return (
         "The scheduler is OFF — set VIBE_TRADING_ENABLE_SCHEDULER=1 and run "
         "`vibe-trading serve` for stored jobs to fire."
@@ -297,21 +284,11 @@ def _job_summary(job: Any, slug: str) -> str:
         f"Scheduled [cyan]{slug}[/cyan] as [bold]{job.id}[/bold] — "
         f"{_describe_schedule(job.schedule, job.timezone)}, "
         f"first run {when.strftime('%Y-%m-%d %H:%M')}Z"
+        + (f" · Project {job.project_id}" if job.project_id else "")
     )
 
 
 # Slash command: /playbook
-
-
-def _queue_prompt(ctx: Any, prompt: str) -> bool:
-    """Stash ``prompt`` on ``ctx.pending_prompt`` for the REPL loop to run."""
-    if ctx is None or not hasattr(ctx, "pending_prompt"):
-        return False
-    try:
-        ctx.pending_prompt = prompt
-        return True
-    except Exception:  # noqa: BLE001 — a stub context must not kill the REPL
-        return False
 
 
 def _slash_usage() -> None:
@@ -391,7 +368,7 @@ def run(ctx: Any = None, *args: str) -> int:
         except ValueError as exc:
             console.print(f"[bold red]{exc}[/bold red]")
             return 0
-        if _queue_prompt(ctx, prompt):
+        if queue_prompt(ctx, prompt):
             console.print(f"[dim]→ Running the {playbook.slug} playbook now.[/dim]")
             return 0
         console.print(f"[bold]{playbook.slug} — paste this prompt to run it:[/bold]")
@@ -407,7 +384,7 @@ def run(ctx: Any = None, *args: str) -> int:
         console.print(f"[bold red]{store_error}[/bold red]")
         return 0
     console.print(_job_summary(job, slug))
-    console.print(f"[dim]{_schedule_note(job)}[/dim]")
+    console.print(f"[dim]{_schedule_note()}[/dim]")
     return 0
 
 
@@ -480,6 +457,7 @@ def add_subparser(subparsers: Any) -> argparse.ArgumentParser:
         metavar="KEY=VALUE",
         help="Set a declared template variable (repeatable)",
     )
+    p_create.add_argument("--project-id", help="Attach each run and save its briefing to this research project")
     p_create.add_argument("--id", dest="playbook_id", default=None, help="Explicit job id")
     p_create.add_argument("--delivery-target-ref", default=None, help="Configured delivery destination reference")
     p_create.add_argument("--delivery-format", choices=("html", "pdf"), default=None, help="Email format; omit for plain text")
@@ -559,6 +537,7 @@ def _cmd_create(args: argparse.Namespace) -> int:
         timezone=timezone,
         variables=variables,
         job_id=getattr(args, "playbook_id", None),
+        project_id=getattr(args, "project_id", None),
         delivery_target_ref=getattr(args, "delivery_target_ref", None),
         delivery_format=getattr(args, "delivery_format", None),
         protect_pdf=getattr(args, "protect_pdf", False),
@@ -585,7 +564,7 @@ def _cmd_create(args: argparse.Namespace) -> int:
         _print(f"[dim]{job.prompt}[/dim]")
         return 0
     _print(_job_summary(job, args.slug))
-    _print(f"[dim]{_schedule_note(job)}[/dim]")
+    _print(f"[dim]{_schedule_note()}[/dim]")
     return 0
 
 

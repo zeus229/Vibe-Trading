@@ -77,6 +77,8 @@ class DeliveryRecord:
     Attributes:
         status: Outbox state for this firing.
         session_id: The session whose terminal result is to be delivered.
+        briefing_sha256: Digest of the first completed project reply, for local replay checks.
+        project_id: Project selected at dispatch. Never infer from a later job edit.
         key: Idempotency key. A send is refused when a record with the same
             key is already ``SENT``, so a restarted poller, a retried sweep and
             an event arriving twice cannot produce a second message.
@@ -95,6 +97,8 @@ class DeliveryRecord:
     attempts: int = 0
     updated_at: Optional[int] = None
     provider_message_id: Optional[str] = None
+    project_id: Optional[str] = None
+    briefing_sha256: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
         """Serialize to a plain JSON-serializable dict."""
@@ -106,6 +110,8 @@ class DeliveryRecord:
             "attempts": self.attempts,
             "updated_at": self.updated_at,
             "provider_message_id": self.provider_message_id,
+            **({"project_id": self.project_id} if self.project_id else {}),
+            **({"briefing_sha256": self.briefing_sha256} if self.briefing_sha256 else {}),
         }
 
     @classmethod
@@ -127,12 +133,13 @@ class DeliveryRecord:
             return cls()
         if not isinstance(data, dict):
             raise TypeError("'delivery' must be an object or null")
+        validate_project_target(data.get("project_id"))
         raw_status = data.get("status", DeliveryStatus.NONE.value)
         try:
             status = DeliveryStatus(raw_status)
         except ValueError as exc:
             raise ValueError(f"unknown delivery status {raw_status!r}") from exc
-        for name in ("session_id", "key", "error", "provider_message_id"):
+        for name in ("session_id", "key", "error", "provider_message_id", "briefing_sha256"):
             value = data.get(name)
             if value is not None and not isinstance(value, str):
                 raise TypeError(f"'delivery.{name}' must be a string or null")
@@ -150,6 +157,8 @@ class DeliveryRecord:
             attempts=attempts,
             updated_at=updated_at,
             provider_message_id=data.get("provider_message_id"),
+            project_id=data.get("project_id"),
+            briefing_sha256=data.get("briefing_sha256"),
         )
 
 
@@ -192,6 +201,23 @@ def contains_pdf_password(value: Any) -> bool:
     return False
 
 
+def validate_project_target(project_id: Any) -> None:
+    """Check a job's research-project target.
+
+    Args:
+        project_id: A ``prj_`` id, or None for no target.
+
+    Raises:
+        ValueError: For anything else.
+    """
+    from src.projects import ids
+
+    if project_id is None:
+        return
+    if not isinstance(project_id, str) or ids.kind_of(project_id) != "prj":
+        raise ValueError("'project_id' must be a prj_ id or null")
+
+
 @dataclass
 class ScheduledResearchJob:
     """Mutable persisted state for a scheduled research / backtest job.
@@ -228,6 +254,11 @@ class ScheduledResearchJob:
         executor_kind: ``"prompt"`` dispatches ``prompt`` to the agent (every
             job before scheduler unification); ``"internal"`` calls the
             in-process callable registered under ``internal_callable``.
+        project_id: Research project every run works in (#2518). Each run's
+            session is attached to it, pinned, and its briefing is saved as a
+            new revision of the job's note there. ``None`` for no project.
+        project_note_id: The job's note in that project, once the first
+            briefing was saved.
         internal_callable: Registry KEY name — never an import path — used to
             resolve the internal executor for ``executor_kind="internal"``
             jobs. ``None`` for prompt jobs. Internal/system jobs legitimately
@@ -266,6 +297,18 @@ class ScheduledResearchJob:
     protect_pdf: bool = False
     delivery: DeliveryRecord = field(default_factory=DeliveryRecord)
     last_verdict: Optional[VerdictRecord] = None
+    project_id: Optional[str] = None
+    project_note_id: Optional[str] = None
+    paused: bool = False
+    execution_result: Optional[str] = None
+    run_history: list[dict[str, Any]] = field(default_factory=list)
+    delivery_revision: int = 0
+    # Private SQLite state while filing. Never include in API, tool or notification projections.
+    _review_snapshot: Optional[dict] = field(default=None, init=False, repr=False, compare=False)
+    # Retain the last filing even after failures push it out of run_history.
+    _last_project_revision: Optional[str] = field(default=None, init=False, repr=False, compare=False)
+    # One dispatch only. The stored schedule keeps its project for the next attempt.
+    project_attachment_failed: bool = field(default=False, init=False, repr=False, compare=False)
 
     def to_dict(self) -> Dict[str, Any]:
         """Serialize to a plain JSON-serializable dict.
@@ -290,6 +333,9 @@ class ScheduledResearchJob:
             "executor_kind": self.executor_kind,
             "internal_callable": self.internal_callable,
             "end_at": self.end_at,
+            "paused": self.paused,
+            "execution_result": self.execution_result,
+            "run_history": self.run_history[:10],
             "next_run_at": self.next_run_at,
             "status": self.status.value,
             "created_at": self.created_at,
@@ -303,10 +349,13 @@ class ScheduledResearchJob:
             "delivery_target": self.delivery_target,
             "delivery_target_ref": self.delivery_target_ref,
             "delivery_target_label": self.delivery_target_label,
+            "delivery_revision": self.delivery_revision,
             "delivery_format": self.delivery_format,
             "protect_pdf": self.protect_pdf,
             "delivery": self.delivery.to_dict(),
             "last_verdict": self.last_verdict.to_dict() if self.last_verdict else None,
+            "project_id": self.project_id,
+            "project_note_id": self.project_note_id,
         }
 
     @classmethod
@@ -405,6 +454,9 @@ class ScheduledResearchJob:
         delivery_target = data.get("delivery_target")
         delivery_target_ref = data.get("delivery_target_ref")
         delivery_target_label = data.get("delivery_target_label")
+        delivery_revision = data.get("delivery_revision", 0)
+        if type(delivery_revision) is not int or delivery_revision < 0:
+            raise ValueError("'delivery_revision' must be a non-negative integer")
         delivery_format = data.get("delivery_format")
         if delivery_format not in {None, "html", "pdf"}:
             raise ValueError("'delivery_format' must be 'html', 'pdf', or null")
@@ -421,6 +473,12 @@ class ScheduledResearchJob:
         ):
             if value is not None and not isinstance(value, str):
                 raise TypeError(f"'{name}' must be a string or null")
+        project_id = data.get("project_id")
+        project_note_id = data.get("project_note_id")
+        validate_project_target(project_id)
+        if project_note_id is not None and (not isinstance(project_note_id, str)
+                                            or not project_note_id.startswith("note_")):
+            raise ValueError("'project_note_id' must be a note_ id or null")
         return cls(
             id=job_id,
             prompt=prompt,
@@ -431,6 +489,9 @@ class ScheduledResearchJob:
             executor_kind=executor_kind,
             internal_callable=internal_callable,
             end_at=end_at,
+            paused=data.get("paused", False) is not False,
+            execution_result=data.get("execution_result"),
+            run_history=list(data.get("run_history") or [])[:10],
             next_run_at=next_run_at,
             status=status,
             created_at=created_at,
@@ -444,8 +505,11 @@ class ScheduledResearchJob:
             delivery_target=delivery_target,
             delivery_target_ref=delivery_target_ref,
             delivery_target_label=delivery_target_label,
+            delivery_revision=delivery_revision,
             delivery_format=delivery_format,
             protect_pdf=protect_pdf,
             delivery=DeliveryRecord.from_dict(data.get("delivery")),
             last_verdict=_verdict_record_or_none(data.get("last_verdict"), job_id),
+            project_id=project_id,
+            project_note_id=project_note_id,
         )

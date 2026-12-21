@@ -241,20 +241,26 @@ class ToolDelivery:
 
         self.activity()
 
+        pending = bool(payload and payload.get("background") and payload.get("status") == "running")
         success = _is_tool_success(result)
         if update_memory and not (payload is not None and payload.get("skipped") and not success):
             # A policy or hook refusal never reached the tool and is not evidence.
             self.replay.record_observed(tc.id, tc.name, "ok" if success else "error")
         key = self.replay._identical_call_key(tc.name, tc.arguments) if update_memory or success else None
         if update_memory:
+            get_tool = getattr(self.env.registry, "get", None)
+            tool_def = get_tool(tc.name) if callable(get_tool) else None
             self.progress.record(
                 tc.name,
                 key,
                 result,
                 success=success,
                 is_readonly=self.replay._is_tool_readonly(tc.name),
+                # A tool that leaves other reads valid (remember, history_data)
+                # cannot have fixed another tool's failing call either.
+                affects_other_tools=getattr(tool_def, "invalidates_readonly_cache", True),
             )
-        if success:
+        if success and not pending:
             self.replay.record_success(tc.id, key)
             if tc.name == "backtest":
                 try:
@@ -267,7 +273,7 @@ class ToolDelivery:
             if tc.name in {"write_file", "edit_file"}:
                 self.record_write(tc.arguments)
 
-        if self.env.identity is not None and update_identity:
+        if self.env.identity is not None and update_identity and not pending:
             self.env.identity.ingest_tool_result(
                 tool_name=tc.name,
                 arguments=normalize_tool_run_dir(tc.arguments, self.env.memory.run_dir),
@@ -285,7 +291,7 @@ class ToolDelivery:
                     }
                 )
 
-        if success:
+        if success and not pending:
             self.replay.remember(tc, result, update_memory)
 
         status = "ok" if success else "error"
@@ -296,7 +302,7 @@ class ToolDelivery:
         if payload is not None and payload.get("status") == "ok" and tc.name == "plan" and self.conversation.thread is not None:
             self.conversation.thread.plan(payload.get("plan_id", ""), payload.get("steps", []))
         artifact = None
-        if status == "ok" and payload is not None and tc.name in {"write_file", "render_shadow_report"}:
+        if status == "ok" and payload is not None and tc.name == "write_file":
             try:
                 from src.tools.report_artifacts import report_path
                 report_id = payload.get("report_id", "")

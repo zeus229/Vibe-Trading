@@ -7,7 +7,6 @@ from src.product.tool_policy import ToolPolicy
 from src.config.accessor import get_env_config
 
 
-import copy
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,10 +17,8 @@ from src.agent.runtime import AgentRuntime
 from src.product.result_artifacts import deliver_tool_result
 from src.agent.tools import BaseTool, ToolRegistry
 from src.config.limits import TOOL_RESULT_LIMIT
-from src.kernel.contracts import LLMResponse, ToolCallRequest
-from src.swarm.models import SwarmAgentSpec, SwarmTask
+from src.tools.data_refs import resolve_data_refs
 from src.tools.read_file_tool import ReadFileTool
-import src.swarm.node as worker
 from tests.test_agent_loop_deterministic_cache import _drive
 
 
@@ -68,6 +65,38 @@ def test_complete_json_and_every_readable_part(tmp_path):
         parts.append(json.loads(part)['content'])
     assert ''.join(parts) == original
     assert deliver_tool_result(raw, tmp_path, registry) == delivered
+
+
+@pytest.mark.parametrize('session', ['named', 'anonymous'])
+def test_a_receipt_names_files_the_active_run_can_read(tmp_path, session):
+    """#2546: the receipt path and its parts resolve for __data_ref__ and read_file."""
+    roots = FileRoots.from_config(get_env_config().api)
+    run_dir = tmp_path / 'runs' / 'r1'
+    run_dir.mkdir(parents=True)
+    workspace = (tmp_path / 'sessions' / 'S1' / 'workspace' if session == 'named'
+                 else run_dir / 'workspace')
+    workspace.mkdir(parents=True)
+    session_id = 'S1' if session == 'named' else ''
+    (run_dir / 'req.json').write_text(json.dumps(
+        {'context': {'session_id': session_id, 'session_workspace': str(workspace)}}))
+    registry = registry_with_reader()
+    registry.session_workspace = str(workspace)
+    raw = json.dumps({'status': 'ok', 'max_profit_return': 0.13,
+                      'points': [{'x': i, 'y': i * 0.13} for i in range(4000)]})
+    artifact = json.loads(deliver_tool_result(raw, run_dir, registry, tool_name='options_payoff'))['_result_file']
+
+    reference = {'__data_ref__': {'path': artifact['path'], 'sha256': artifact['sha256'],
+                                  'pointer': '/max_profit_return'}}
+    assert resolve_data_refs(reference, str(run_dir), [], roots=roots) - 0.10 == pytest.approx(0.03)
+    part = json.loads(registry.execute('read_file', {
+        'path': artifact['parts_relative_dir'] + '/1.txt', 'run_dir': str(run_dir)}))
+    assert part['status'] == 'ok'
+    assert raw.startswith(part['content'])
+    other = tmp_path / 'sessions' / 'S2' / 'workspace' / 'result.json'
+    other.parent.mkdir(parents=True)
+    other.write_text('{"max_profit_return": 0.13}')
+    with pytest.raises(ValueError, match='allowed file roots'):
+        resolve_data_refs({'__data_ref__': {'path': str(other)}}, str(run_dir), [], roots=roots)
 
 
 @pytest.mark.parametrize('failure', ['no_reader', 'write_failure', 'symlink', 'modified'])
@@ -133,40 +162,6 @@ def test_main_fresh_and_cached_results_use_same_complete_file(tmp_path):
     paths = [json.loads(message['content'])['_result_file']['path'] for message in messages]
     assert len(set(paths)) == 1
     assert len(json.loads(Path(paths[0]).read_text())['AAPL']['data']) == 800
-
-
-def test_worker_model_can_recover_complete_result(tmp_path, monkeypatch):
-    registry = registry_with_reader()
-    registry.register(_LargeResult(large_result()))
-    seen = []
-
-    class Model:
-        def stream_chat(self, messages, **kwargs):
-            seen.append(copy.deepcopy(messages))
-            if len(seen) == 1:
-                return LLMResponse(tool_calls=[ToolCallRequest(
-                    id='large', name='large_result_probe', arguments={})])
-            receipt = json.loads(next(m['content'] for m in messages if m['role'] == 'tool'))
-            data = json.loads(Path(receipt['_result_file']['path']).read_text())
-            assert data['AAPL']['data'][-1]['close'] == 799.125
-            assert data['AAPL']['truncated'] is True
-            return LLMResponse(content='The requested source observations are available in full, with source sampling retained. ' * 5)
-
-        def close(self):
-            pass
-
-    monkeypatch.setattr(worker, 'ChatLLM', lambda **kwargs: Model())
-    monkeypatch.setattr(worker, 'build_swarm_registry', lambda *args, **kwargs: registry)
-    result = worker.run_node(
-        policy=ToolPolicy.from_config(get_env_config()),
-        agent_spec=SwarmAgentSpec(id='analyst', role='Analyst', system_prompt='Read evidence.',
-                                  tools=['large_result_probe', 'read_file'], max_iterations=3),
-        task=SwarmTask(id='t', agent_id='analyst', prompt_template='Read evidence.'),
-        upstream_summaries={}, user_vars={}, run_dir=tmp_path,
-    )
-    assert result.status == 'completed'
-    assert len(seen) == 2
-    assert 'fixture-private-key' not in json.dumps(seen)
 
 
 def _two_symbol_prices():

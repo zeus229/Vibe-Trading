@@ -20,8 +20,8 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 import pandas as pd
 
-from backtest.metrics import calc_bars_per_year
-from backtest.risk_xray import MIN_HISTORY_DAYS, PERIODS_PER_YEAR, compute_risk_xray
+from backtest.metrics import _bars_for_instruments
+from backtest.risk_xray import MIN_HISTORY_DAYS, compute_risk_xray
 from src.agent.tools import BaseTool
 from src.config.accessor import get_env_value
 from src.market_data import fetch_market_data
@@ -123,13 +123,36 @@ def _fetch_asistente_casa_history(
     return result
 
 
+def _bar_times(times: list[Any]) -> Any:
+    """Index bar labels so series from different sources join on the instant.
+
+    Intraday labels arrive as ISO strings carrying their exchange's offset;
+    as text, two spellings of one instant would never meet. They become
+    instants on UTC; labels without an offset (session dates) stay as given.
+
+    Args:
+        times: One symbol's bar labels in loader order.
+
+    Returns:
+        A ``DatetimeIndex`` on UTC when every label carries an offset,
+        otherwise ``times`` unchanged.
+    """
+    try:
+        stamps = [pd.Timestamp(value) for value in times]
+    except (TypeError, ValueError):
+        return times
+    if stamps and all(stamp.tzinfo is not None for stamp in stamps):
+        return pd.DatetimeIndex(pd.to_datetime(stamps, utc=True))
+    return times
+
+
 class PortfolioRiskXrayTool(BaseTool):
     """Compute concentration, volatility, drawdown, tail risk, and
     co-movement for a weighted basket of symbols."""
 
     name = "portfolio_risk_xray"
     description = (
-        "Portfolio risk x-ray: given symbols (and optional weights), fetch "
+        "Risk x-ray of a weighted basket of symbols: fetch "
         "recent closes through the data fallback chain and compute "
         "concentration (HHI/effective N), annualized volatility and signed per-asset volatility contributions, max drawdown "
         "and observed drawdown periods, historical VaR/expected shortfall, "
@@ -138,6 +161,7 @@ class PortfolioRiskXrayTool(BaseTool):
         "Long-only baskets are normalized to sum to 1; "
         "baskets with short positions preserve their signed exposure scale."
     )
+    catalog_summary = "Risk X-ray of a weighted basket: concentration, volatility, drawdown, VaR/ES, correlation; pairs with portfolio_summary."
     parameters = {
         "type": "object",
         "properties": {
@@ -216,6 +240,9 @@ class PortfolioRiskXrayTool(BaseTool):
                 interval=interval,
                 **({"expected_instruments": kwargs["expected_instruments"]} if "expected_instruments" in kwargs else {}),
             )
+            # One BYMA calendar: a missing bar is a history gap, never a calendar
+            # difference, so it must keep breaking the returns around it.
+            closes, observed = self._price_panel(raw, symbols)[0], None
         else:
             raw = self._fetch(
                 codes=symbols,
@@ -226,19 +253,14 @@ class PortfolioRiskXrayTool(BaseTool):
                 # Volatility, VaR/ES and drawdown need consecutive bars; the
                 # shared row cap would sample the series down on longer windows.
                 max_rows=0,
+                include_provenance=True,
             )
-        closes = self._closes_frame(raw, symbols)
+            closes, observed = self._price_panel(raw, symbols)
         unresolved = raw.get("_unresolved") if isinstance(raw, Mapping) else None
-
-        # Calendar bars have the same annual count across markets; preserve
-        # the existing daily convention for other intervals.
-        token = interval.strip()
-        periods_per_year = (
-            calc_bars_per_year(token)
-            if token == "1M" or token.lower() == "1w"
-            else PERIODS_PER_YEAR
+        periods_per_year = _bars_for_instruments(interval, closes.columns)
+        report = compute_risk_xray(
+            closes, weights, periods_per_year=periods_per_year, observed=observed
         )
-        report = compute_risk_xray(closes, weights, periods_per_year=periods_per_year)
         envelope = {
             "status": "ok",
             "data": report,
@@ -247,6 +269,7 @@ class PortfolioRiskXrayTool(BaseTool):
                 "end_date": end_date,
                 "interval": interval,
                 "source": source,
+                "periods_per_year": periods_per_year,
                 "unresolved_symbols": list(unresolved or []),
                 "excluded_zero_weight_symbols": excluded_zero_weight_symbols,
             },
@@ -307,8 +330,24 @@ class PortfolioRiskXrayTool(BaseTool):
         return start.isoformat(), end.isoformat()
 
     @staticmethod
-    def _closes_frame(raw: Mapping[str, Any], symbols: list[str]) -> pd.DataFrame:
-        """Shape the fetch envelope into a date-indexed close-price panel."""
+    def _price_panel(
+        raw: Mapping[str, Any], symbols: list[str]
+    ) -> tuple[pd.DataFrame, pd.DataFrame]:
+        """Shape the fetch envelope into a close panel and a reported-bar panel.
+
+        Args:
+            raw: Fetch envelope, symbol to bar records.
+            symbols: Requested symbols, in order.
+
+        Returns:
+            ``(closes, observed)`` on one union-calendar index. ``closes`` is NaN
+            where a symbol has no bar or a bar with an unusable close;
+            ``observed`` is True only where the symbol reported a bar, so a
+            calendar difference can be told apart from a bad price.
+
+        Raises:
+            ValueError: If no symbol returned any close.
+        """
         series: dict[str, pd.Series] = {}
         for sym in symbols:
             records = raw.get(sym)
@@ -335,7 +374,20 @@ class PortfolioRiskXrayTool(BaseTool):
             if any(when is None for when in times):
                 series[sym] = pd.Series(prices, name=sym)
             else:
-                series[sym] = pd.Series(prices, index=times, name=sym).sort_index()
+                series[sym] = pd.Series(prices, index=_bar_times(times), name=sym).sort_index()
         if not series:
             raise ValueError("no close prices returned for any requested symbol")
-        return pd.DataFrame(series)
+        closes = pd.DataFrame(series)
+        observed = pd.DataFrame(
+            {sym: pd.Series(1.0, index=values.index) for sym, values in series.items()}
+        ).reindex(closes.index)
+        provenance = raw.get("_provenance") if isinstance(raw, Mapping) else None
+        zones = {
+            (provenance or {}).get(sym, {}).get("timezone") for sym in series
+        } if isinstance(provenance, Mapping) else {None}
+        if getattr(closes.index, "tz", None) is not None and len(zones) == 1 and None not in zones:
+            # One exchange clock: report its local labels, not UTC.
+            zone = zones.pop()
+            closes.index = closes.index.tz_convert(zone)
+            observed.index = observed.index.tz_convert(zone)
+        return closes, observed.notna()

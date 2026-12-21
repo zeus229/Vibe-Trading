@@ -8,7 +8,7 @@ import logging
 from pathlib import Path
 
 from src.config.limits import TOOL_RESULT_LIMIT, truncate_tool_result
-from src.tools.path_utils import FileRoots, safe_run_dir
+from src.tools.path_utils import FileRoots, safe_run_dir, session_workspace_for_run
 from src.tools.redaction import redact_tool_result
 
 logger = logging.getLogger(__name__)
@@ -64,15 +64,16 @@ def persist_calculation_result(result: str, run_dir: str | Path | None, *, roots
     if len(json.dumps(receipt, ensure_ascii=False)) > TOOL_RESULT_LIMIT // 2 and '_provenance' in receipt:
         receipt.pop('_provenance')
         receipt['_metadata_location'] = 'Source metadata is in the complete result file.'
-    if isinstance(payload.get('_summary'), dict):
-        candidate = {**receipt, '_summary': payload['_summary'], '_delivery': (
+    summary = payload.get('_summary')
+    if isinstance(summary, dict):
+        candidate = {**receipt, '_summary': summary, '_delivery': (
             'Full bars saved at _result_file. _summary contains observed counts, endpoints, '
             'sequence checks, statistics and provenance; it does not assert calendar completeness. '
             'Use that summary directly for a snapshot. Read the artifact for calculations needing '
             'other fields or individual bars; no refetch is needed.'
         )}
         # MCP uses _preview to distinguish receipts from inline results.
-        candidate['_preview'] = json.dumps(payload['_summary'], ensure_ascii=False)[:200]
+        candidate['_preview'] = json.dumps(summary, ensure_ascii=False)[:200]
         metadata = ('_unresolved', '_diagnostics', '_recovery', 'complete')
         candidate.update((key, payload[key]) for key in metadata if key in payload)
         encoded = json.dumps(candidate, ensure_ascii=False)
@@ -80,9 +81,39 @@ def persist_calculation_result(result: str, run_dir: str | Path | None, *, roots
             return encoded
         receipt['_summary_omitted'] = 'Summary exceeds the tool envelope; read the saved artifact.'
     receipt['_preview'] = _json_outline(payload, TOOL_RESULT_LIMIT // 4)
-    if len(json.dumps(receipt, ensure_ascii=False)) > TOOL_RESULT_LIMIT:
+    encoded = json.dumps(receipt, ensure_ascii=False)
+    if len(encoded) > TOOL_RESULT_LIMIT:
         receipt.pop('input_sources', None)
-    return json.dumps(receipt, ensure_ascii=False)
+        encoded = json.dumps(receipt, ensure_ascii=False)
+    if isinstance(summary, dict):
+        encoded = _with_summary_last_rows(receipt, summary, encoded)
+    return encoded
+
+
+def _with_summary_last_rows(receipt: dict, summary: dict, encoded: str) -> str:
+    """Keep whole symbol tails in receipt order within the existing envelope."""
+    tails = {symbol: item['last_rows'][-2:] for symbol, item in summary.items()
+             if isinstance(item, dict) and isinstance(item.get('last_rows'), list) and item['last_rows']}
+    if not tails:
+        return encoded
+
+    retained: dict = {}
+    candidate = {**receipt, '_summary': retained, '_last_rows_omitted': len(tails)}
+    initial = json.dumps(candidate, ensure_ascii=False)
+    if len(initial) > TOOL_RESULT_LIMIT:
+        return encoded
+    encoded = initial
+    for index, (symbol, rows) in enumerate(tails.items(), start=1):
+        retained[symbol] = {'last_rows': rows}
+        if index < len(tails):
+            candidate['_last_rows_omitted'] = len(tails) - index
+        else:
+            candidate.pop('_last_rows_omitted')
+        attempt = json.dumps(candidate, ensure_ascii=False)
+        if len(attempt) > TOOL_RESULT_LIMIT:
+            break
+        encoded = attempt
+    return encoded
 
 
 def _outline(value, depth: int, width: int):
@@ -278,8 +309,11 @@ def deliver_tool_result(result: str, run_dir: str | Path | None, registry, *, to
         payload = None
         is_json = False
     try:
-        workspace = getattr(registry, "session_workspace", None)
-        root = Path(workspace).expanduser().resolve() if workspace else Path(run_dir).resolve()
+        # The workspace readers derive from the run itself (read_file and
+        # __data_ref__ share session_workspace_for_run), so a later turn of the
+        # session reaches it; a run with no owning session keeps its own files.
+        workspace = session_workspace_for_run(run_dir, roots=registry.policy.file_roots)
+        root = workspace if workspace is not None else Path(run_dir).resolve()
         root.mkdir(parents=True, exist_ok=True)
         ref = _persist_result_files(result, root, is_json=is_json, include_characters=True)
     except (OSError, UnicodeError, ValueError):

@@ -13,6 +13,7 @@ import datetime as dt
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import time
@@ -394,6 +395,180 @@ def source_interval(interval: str) -> str:
     return "1D" if interval in RESAMPLED_INTERVALS else interval
 
 
+def is_intraday_interval(interval: str) -> bool:
+    """Return whether *interval* is finer than one day (minute/hour bars).
+
+    Daily-and-coarser intervals (``1D``/``1W``/``1M``) carry no meaningful
+    intraday time and must be midnight-indexed to align with every other
+    loader's daily bars; minute/hour intervals keep their real timestamp.
+
+    Project convention follows the interval map: a bare trailing ``M`` is a
+    month (e.g. ``1M``) while a bare trailing lowercase ``m`` is a minute (e.g.
+    ``5m``), so case is significant for that one suffix and is NOT folded.
+
+    Args:
+        interval: Backtest interval such as ``1D``, ``1H``, ``5m`` or ``30min``.
+
+    Returns:
+        ``True`` for minute/hour granularities, ``False`` for day/week/month.
+    """
+    raw = str(interval or "1D").strip()
+    if not raw:
+        return False
+    lowered = raw.lower()
+    # Multi-letter month forms ('mo'/'mth'/'mon') are daily-coarser.
+    if lowered.endswith(("mo", "mth", "mon")):
+        return False
+    # Explicit minute spellings and hours are intraday.
+    if lowered.endswith(("min", "h")):
+        return True
+    # Bare trailing letter: lowercase 'm' = minute (intraday), uppercase
+    # 'M' = month (coarser), 'd'/'w' = day/week (coarser).
+    return raw.endswith("m")
+
+
+_INTERVAL_TOKEN = re.compile(r"^(\d+)\s*(min|m|h|H)$")
+
+
+def interval_timedelta(interval: str) -> pd.Timedelta:
+    """Return the length of one intraday bar.
+
+    Args:
+        interval: Minute or hour interval such as ``1m``, ``30min`` or ``1H``;
+            a bare lowercase ``m`` is a minute, never a month.
+
+    Returns:
+        The bar length.
+
+    Raises:
+        ValueError: ``interval`` is not a minute or hour interval.
+    """
+    match = _INTERVAL_TOKEN.match(str(interval).strip())
+    if match is None:
+        raise ValueError(f"not an intraday interval: {interval!r}")
+    unit = "hours" if match.group(2) in ("h", "H") else "minutes"
+    return pd.Timedelta(**{unit: int(match.group(1))})
+
+
+def _window_bound(value: str | None, zone: str, *, upper: bool) -> pd.Timestamp | None:
+    """Turn a request bound into an instant on the exchange's clock.
+
+    A bound with an offset is that instant. A date is the exchange's local
+    midnight, and an upper date bound covers its whole local day; a naive
+    time of day is exchange wall time and inclusive.
+    """
+    if not value:
+        return None
+    text = str(value).strip()
+    stamp = pd.Timestamp(text)
+    if stamp.tzinfo is not None:
+        return stamp
+    date_only = len(text) <= 10
+    stamp = stamp.tz_localize(zone)
+    if upper and date_only:
+        return (stamp.tz_localize(None) + pd.Timedelta(days=1)).tz_localize(zone) - pd.Timedelta(1, "ns")
+    return stamp
+
+
+def label_intraday_bars(
+    frame: pd.DataFrame | None,
+    *,
+    source: str,
+    code: str,
+    interval: str,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    declared_timezone: str | None = None,
+) -> pd.DataFrame | None:
+    """Put a loader's intraday bars on the exchange's clock, stamped at bar open.
+
+    The one place a source's native labels become the project convention: a
+    tz-aware index in the exchange's IANA zone (``calendars.json``
+    ``exchange_timezones``), each label the bar's open. The source's own clock
+    comes from ``intraday_sources``: naive labels are read in its declared
+    zone (``"exchange"`` means the instrument's own zone) and labels that
+    already carry an offset keep their instant. A source stamping bars at
+    their close is moved back to the open: one interval, or to the previous
+    bar's close on the same local day when that is later, so a session's
+    first bar after a break opens where it resumed.
+
+    Daily and coarser intervals are returned unchanged: they keep naive
+    session dates.
+
+    Args:
+        frame: Loader output for one symbol, indexed by bar label.
+        source: Registered loader name.
+        code: Project symbol the frame belongs to.
+        interval: Interval the bars were fetched at.
+        start_date: Optional inclusive window start; a date is the exchange's
+            local day.
+        end_date: Optional inclusive window end; a date covers its whole
+            local day.
+        declared_timezone: Exchange zone the source reported for the
+            instrument, used only when its market names none.
+
+    Returns:
+        The relabelled frame with ``attrs`` ``timezone`` (the exchange zone)
+        and ``timestamp_basis`` ``"bar_open"``; ``frame`` itself when it is
+        ``None`` or the interval is not intraday.
+
+    Raises:
+        ValueError: The source declares no intraday clock, or no zone is known
+            for the instrument.
+    """
+    if frame is None or not is_intraday_interval(interval):
+        return frame
+    from src.data_gateway.calendars import exchange_timezone, intraday_source_clock
+
+    clock = intraday_source_clock(source)
+    zone = exchange_timezone(code, declared_timezone)
+    out = frame.copy()
+    index = pd.DatetimeIndex(out.index)
+    if index.tz is None:
+        native = zone if clock["timezone"] == "exchange" else clock["timezone"]
+        index = index.tz_localize(native, ambiguous="raise", nonexistent="raise")
+    index = index.tz_convert(zone)
+    if clock["timestamp_basis"] == "bar_end" and len(index):
+        ends = index
+        opens = ends - interval_timedelta(interval)
+        previous = ends[:-1]
+        same_day = previous.normalize() == ends[1:].normalize()
+        later = same_day & (previous > opens[1:])
+        values = opens.asi8.copy()
+        values[1:][later] = previous.asi8[later]
+        index = pd.DatetimeIndex(pd.to_datetime(values, utc=True)).tz_convert(zone)
+    elif clock["timestamp_basis"] != "bar_open":
+        raise ValueError(f"source {source!r} declares an unknown timestamp basis {clock['timestamp_basis']!r}")
+    index.name = frame.index.name or "trade_date"
+    out.index = index
+    lower = _window_bound(start_date, zone, upper=False)
+    upper = _window_bound(end_date, zone, upper=True)
+    if lower is not None:
+        out = out[out.index >= lower]
+    if upper is not None:
+        out = out[out.index <= upper]
+    out.attrs = {**frame.attrs, "timezone": zone, "timestamp_basis": "bar_open"}
+    return out
+
+
+def bar_label(value: object) -> str:
+    """Serialize one bar label for JSON or text output.
+
+    A tz-aware label is written as ISO-8601 with its offset
+    (``2026-12-10T09:30:00+08:00``), so a reader can place the instant in any
+    zone; any other label keeps its ``str`` form (daily session dates).
+
+    Args:
+        value: Index label, usually a ``pd.Timestamp``.
+
+    Returns:
+        The label as text.
+    """
+    if isinstance(value, pd.Timestamp) and value.tzinfo is not None:
+        return value.isoformat()
+    return str(value)
+
+
 def resample_bars(frame: pd.DataFrame, interval: str) -> pd.DataFrame:
     """Aggregate daily bars into ``interval`` bars.
 
@@ -447,36 +622,48 @@ def resample_bars(frame: pd.DataFrame, interval: str) -> pd.DataFrame:
     return out
 
 
-def positive_env_int(name: str, default: int) -> int:
-    """Read a positive integer env var, warning and falling back on invalid values."""
+_Number = TypeVar("_Number", int, float)
+
+
+def _positive_env_number(name: str, default: _Number, parse: Callable[[str], _Number]) -> _Number:
     raw = os.getenv(name)  # noqa: env-gate — generic env var helper
     if raw is None or not raw.strip():
         return default
     try:
-        value = int(raw)
+        value = parse(raw)
     except ValueError:
         logger.warning("invalid %s=%r, using default %s", name, raw, default)
         return default
-    if value <= 0:
-        logger.warning("non-positive %s=%r, using default %s", name, raw, default)
+    if value <= 0 or (isinstance(value, float) and not math.isfinite(value)):
+        logger.warning("non-positive or non-finite %s=%r, using default %s", name, raw, default)
         return default
     return value
+
+
+def positive_env_int(name: str, default: int) -> int:
+    """Read a positive integer environment setting.
+
+    Args:
+        name: Environment variable to read.
+        default: Fallback for missing, blank, invalid or non-positive settings.
+
+    Returns:
+        The parsed positive integer or the default.
+    """
+    return _positive_env_number(name, default, int)
 
 
 def positive_env_float(name: str, default: float) -> float:
-    """Read a positive float env var, warning and falling back on invalid values."""
-    raw = os.getenv(name)  # noqa: env-gate — generic env var helper
-    if raw is None or not raw.strip():
-        return default
-    try:
-        value = float(raw)
-    except ValueError:
-        logger.warning("invalid %s=%r, using default %s", name, raw, default)
-        return default
-    if value <= 0:
-        logger.warning("non-positive %s=%r, using default %s", name, raw, default)
-        return default
-    return value
+    """Read a finite positive floating-point environment setting.
+
+    Args:
+        name: Environment variable to read.
+        default: Fallback for missing, blank, invalid or non-positive settings.
+
+    Returns:
+        The parsed finite positive number or the default.
+    """
+    return _positive_env_number(name, default, float)
 
 
 def check_budget(deadline: float, label: str, budget_s: float | None = None) -> None:
@@ -581,8 +768,19 @@ _LOADER_CACHE_TRUE_VALUES = {"1", "true", "yes", "on"}
 # actual adjustment stamp. Older entries may contain artificial return jumps.
 # v9: SEC successor/predecessor facts extend historical coverage. Old cached
 # panels may omit the predecessor's filings and must be rebuilt.
-_LOADER_CACHE_VERSION = 9
-_LOADER_FRAME_METADATA_ATTRS = ("quote_currency", "currency_conversion", "adjustment")
+# v10: tushare pages long daily ranges (#2503) -- older entries may hold only
+# the newest page of a long range and must never be served.
+# v11: yfinance intraday labels moved from exchange wall time to UTC bar opens
+# (#2539, #2551, #2552), and the label clock is persisted with the frame.
+# v12: the key keeps each range boundary's time of day (#2557). Keys cut to
+# the calendar date served a partial-day intraday frame for the whole day.
+# v13: intraday bars are tz-aware exchange-local bar opens (owner decision
+# 2026-12-11); entries holding naive UTC or bar-close labels must not be served.
+_LOADER_CACHE_VERSION = 13
+_LOADER_FRAME_METADATA_ATTRS = (
+    "quote_currency", "currency_conversion", "adjustment", "timezone", "timestamp_basis", "hk_excluded_volume",
+    "hk_auction_counts",
+)
 
 
 def loader_cache_enabled() -> bool:
@@ -795,8 +993,8 @@ def _loader_cache_payload(
         "source": str(source),
         "symbol": str(symbol),
         "timeframe": str(timeframe),
-        "start_date": _normalize_cache_date(start_date),
-        "end_date": _normalize_cache_date(end_date),
+        "start_date": _normalize_cache_boundary(start_date),
+        "end_date": _normalize_cache_boundary(end_date),
         "fields": [str(field) for field in (fields or ())],
     }
     if _ALLOW_NEGATIVE_OHLC.get():
@@ -805,8 +1003,17 @@ def _loader_cache_payload(
     return payload
 
 
-def _normalize_cache_date(value: str) -> str:
-    return pd.Timestamp(value).strftime("%Y-%m-%d")
+def _normalize_cache_boundary(value: str) -> str:
+    """Return one spelling of a range boundary, keeping everything but format.
+
+    Args:
+        value: A ``start_date`` / ``end_date`` as the caller passed it.
+
+    Returns:
+        The ISO timestamp: ``2023-1-5`` and ``2023-01-05`` share a key, while a
+        time of day, fractional seconds or an offset keeps its own (#2557).
+    """
+    return pd.Timestamp(value).isoformat()
 
 
 def _sanitize_cache_segment(value: str) -> str:
@@ -904,6 +1111,10 @@ def _read_loader_cache_frame(
                 value = frame_attrs.get(name)
                 if isinstance(value, str):
                     frame.attrs[name] = value
+        if isinstance(frame.index, pd.DatetimeIndex) and frame.index.tz is not None:
+            # Parquet keeps the instant; the exchange zone the labels are read
+            # in is the frame's declared clock, not duckdb's session zone.
+            frame.index = frame.index.tz_convert(frame.attrs.get("timezone") or "UTC")
     except Exception as exc:  # noqa: BLE001 - corrupt metadata is a cache miss
         logger.warning(
             "loader cache metadata restore failed for %s: %s", cache_path.name, exc
@@ -1073,3 +1284,20 @@ class DataLoaderProtocol(Protocol):
             Mapping ``{symbol: DataFrame(trade_date, open, high, low, close, volume)}``.
         """
         ...
+
+
+def _fetch_cached_batch(source, codes, interval, start_date, end_date, fetch_one, log):
+    """Cache each instrument independently and continue on a single source failure."""
+    result = {}
+    for code in codes:
+        try:
+            frame = cached_loader_fetch(
+                source=source, symbol=code, timeframe=interval,
+                start_date=start_date, end_date=end_date, fields=None,
+                fetch=lambda code=code: fetch_one(code, start_date, end_date),
+            )
+            if frame is not None and not frame.empty:
+                result[code] = frame
+        except Exception as exc:
+            log.warning("%s failed for %s: %s", source, code, exc)
+    return result

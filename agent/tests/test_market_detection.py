@@ -194,7 +194,7 @@ class TestDetectMarket:
 class TestBareUsTickerRouting:
     """Regression suite for issue #986.
 
-    Bare US tickers (the Shadow Account US basket, agent-generated configs)
+    Bare US tickers (agent-generated configs)
     previously fell through to the a_share default, walked the A-share
     loader chain, and died with NoAvailableSourceError. The catch-all
     ``^[A-Z]{1,5}$`` pattern must stay the lowest-priority entry so every
@@ -238,23 +238,6 @@ class TestBareUsTickerRouting:
         assert _detect_market("ES2503") == "futures"
         assert _detect_market("CLZ4") == "futures"
         assert _detect_market("EUR/USD") == "forex"
-
-    def test_shadow_liquid_baskets_route_to_their_own_market(self) -> None:
-        from src.shadow_account.backtester import _LIQUID_BASKETS
-
-        expected = {
-            "china_a": "a_share",
-            "hk": "hk_equity",
-            "us": "us_equity",
-            "crypto": "crypto",
-        }
-        for market, codes in _LIQUID_BASKETS.items():
-            for code in codes:
-                assert _detect_market(code) == expected[market], (
-                    f"{market} basket code {code!r} detected as "
-                    f"{_detect_market(code)!r}, expected {expected[market]!r}"
-                )
-
 
 # ---------------------------------------------------------------------------
 # _detect_source
@@ -320,7 +303,7 @@ class TestTaiwanEquityDetection:
         from backtest.runner import _create_market_engine
 
         assert _detect_source(code) == "yahoo"
-        assert isinstance(_create_market_engine("auto", {}, [code]), TaiwanEquityEngine)
+        assert isinstance(_create_market_engine({"source": "auto"}, [code]), TaiwanEquityEngine)
 
     def test_twse_and_tpex_share_one_market_and_one_engine(self) -> None:
         from backtest.engines.taiwan_equity import TaiwanEquityEngine
@@ -328,7 +311,7 @@ class TestTaiwanEquityDetection:
 
         codes = ["2330.TW", "6488.TWO"]
         assert _group_codes_by_market(codes) == {"taiwan_equity": codes}
-        assert isinstance(_create_market_engine("auto", {}, codes), TaiwanEquityEngine)
+        assert isinstance(_create_market_engine({"source": "auto"}, codes), TaiwanEquityEngine)
 
 
 class TestTaiwanMarketDataPath:
@@ -643,7 +626,6 @@ class TestBareThreeDigitZceFutures:
         from backtest.runner import _select_market_engine
 
         engine = _select_market_engine(
-            "tushare",
             {"codes": ["CF501"], "initial_capital": 1_000_000},
             ["CF501"],
         )
@@ -677,3 +659,37 @@ class TestBareThreeDigitZceFutures:
     def test_other_bare_shapes_stay_out_of_this_rule(self, code: str) -> None:
         """Non-ZCE futures, single-letter products, and equities stay out."""
         assert _detect_market(code) != "futures"
+
+
+def test_yfinance_a_shares_use_china_rules(monkeypatch):
+    import pandas as pd
+    from backtest.engines.china_a import ChinaAEngine
+    from backtest.loaders import yfinance_loader
+    from backtest.runner import BacktestConfigSchema, FileRoots, fetch_data_map, _create_market_engine
+    from src.config.accessor import get_env_config
+
+    bars = pd.DataFrame(
+        {"Open": [10., 11.], "High": [11., 12.], "Low": [9., 10.],
+         "Close": [10., 11.], "Volume": [10000, 11000]},
+        index=pd.date_range("2026-12-01", periods=2, name="Date"),
+    )
+    monkeypatch.setattr(yfinance_loader, "_download_history", lambda *args: bars.copy())
+    for code in ("000001.SZ", "600519.SS"):
+        config = BacktestConfigSchema(
+            codes=[code], source="yfinance", start_date="2026-12-01",
+            end_date="2026-12-02", initial_cash=100000,
+        ).model_dump()
+        loaded = fetch_data_map(config, roots=FileRoots.from_config(get_env_config().api))
+        assert len(loaded.data_map[code]) == 2
+        assert isinstance(_create_market_engine(config, loaded.codes), ChinaAEngine)
+
+
+def test_composite_requires_matching_rules():
+    import pytest
+    from backtest.engines.composite import CompositeEngine
+    from backtest.engines.taiwan_equity import TaiwanEquityEngine
+
+    engine = CompositeEngine({}, ["AAPL.US", "2330.TW"])
+    assert isinstance(engine._rule_for("2330.TW"), TaiwanEquityEngine)
+    with pytest.raises(ValueError, match="No execution rules"):
+        engine._rule_for("unexpected")

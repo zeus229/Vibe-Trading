@@ -18,13 +18,12 @@ import pandas as pd
 
 from src.agent.tools import BaseTool
 from src.market_data import fetch_market_data
-from src.shadow_account.indicators import compute_rsi as _compute_wilder_rsi
-from src.tools.market_data_tool import _canonicalize_interval
+from src.quantlib.indicators import RSI_PERIOD as _RSI_PERIOD, compute_bollinger, compute_rsi as _compute_wilder_rsi
+from src.tools.market_data_tool import _canonicalize_interval, _matches_daily_window, _WINDOW_ERROR
 
 logger = logging.getLogger(__name__)
 
 # ── Indicator defaults ────────────────────────────────────────────────────────
-_RSI_PERIOD = 14
 _MACD_FAST = 12
 _MACD_SLOW = 26
 _MACD_SIGNAL = 9
@@ -177,7 +176,7 @@ def _compute_ema(close: pd.Series, period: int) -> float | None:
 def _compute_rsi(close: pd.Series, period: int = _RSI_PERIOD) -> float | None:
     """Relative Strength Index (Wilder smoothing) over *period* bars.
 
-    Delegates to :func:`src.shadow_account.indicators.compute_rsi` so tool and
+    Delegates to :func:`src.quantlib.indicators.compute_rsi` so tool and
     strategy callers share the exact SMA-seeded Wilder average and recursive
     smoothing:
 
@@ -258,16 +257,14 @@ def _compute_bollinger(
     """Bollinger Bands: upper, middle (SMA), lower using population std (ddof=0)."""
     if len(close) < period:
         return None
-    sma = close.rolling(window=period).mean()
-    std = close.rolling(window=period).std(ddof=0)
-    middle = float(sma.iloc[-1])
-    spread = num_std * float(std.iloc[-1])
-    if not (math.isfinite(middle) and math.isfinite(spread)):
+    bands = compute_bollinger(close, period, num_std).iloc[-1]
+    middle, upper, lower = (float(bands[key]) for key in ("bb_mid", "bb_upper", "bb_lower"))
+    if not all(map(math.isfinite, (middle, upper, lower))):
         return None
     return {
-        "upper": _round_keeping_precision(middle + spread, 2, reference=middle),
+        "upper": _round_keeping_precision(upper, 2, reference=middle),
         "middle": _round_keeping_precision(middle, 2, reference=middle),
-        "lower": _round_keeping_precision(middle - spread, 2, reference=middle),
+        "lower": _round_keeping_precision(lower, 2, reference=middle),
     }
 
 
@@ -280,6 +277,8 @@ class TechnicalIndicatorTool(BaseTool):
     already do.
     """
 
+    research_window = None
+    save_research_inputs = None
     name = "technical_indicators"
     description = (
         "Compute common technical indicators (RSI, MACD, Bollinger Bands, "
@@ -291,6 +290,10 @@ class TechnicalIndicatorTool(BaseTool):
         "indicators locally. "
         "After context compaction an exact prior result may be restored; use "
         "no_cache=true only when the task genuinely needs a new observation. "
+    )
+    catalog_summary = (
+        "Compute RSI, MACD, Bollinger Bands, SMA, EMA and volume statistics for a symbol from "
+        "loaded price history."
     )
     parameters = {
         "type": "object",
@@ -381,8 +384,15 @@ class TechnicalIndicatorTool(BaseTool):
         days = lookback * _CALENDAR_DAYS_PER_BAR.get(interval, 2)
         start_date = (reference_date - timedelta(days=days)).isoformat()
 
+        source = {}
+        if self.research_window:
+            symbol, start, end, price_source = self.research_window
+            start_date, end_date = start.isoformat(), end.isoformat()
+            source["source"] = price_source
+
         try:
             data = fetch_market_data(
+                **source,
                 codes=[symbol],
                 start_date=start_date,
                 end_date=end_date,
@@ -398,7 +408,13 @@ class TechnicalIndicatorTool(BaseTool):
             logger.debug("fetch_market_data failed for %s: %s", symbol, exc)
             return json.dumps({"ok": False, "error": f"Failed to fetch data: {exc}"})
 
+        if self.research_window and not _matches_daily_window(data, self.research_window):
+            return json.dumps({"ok": False, "error": _WINDOW_ERROR})
         df = data.get(symbol)
+        if self.research_window:
+            # A mix of session dates and midnight ISO strings otherwise
+            # causes pandas to silently drop one of the two formats.
+            df = [dict(row, trade_date=row["trade_date"][:10]) for row in df]
         if df is None:
             return json.dumps({"ok": False, "error": f"No data returned for {symbol}"})
         if isinstance(df, pd.DataFrame) and df.empty:
@@ -463,8 +479,12 @@ class TechnicalIndicatorTool(BaseTool):
             else None
         )
 
+        inputs = {}
+        if self.save_research_inputs:
+            inputs = self.save_research_inputs(data)
         return json.dumps(
             {
+                **inputs,
                 "ok": True,
                 "symbol": symbol,
                 "interval": interval,

@@ -6,11 +6,12 @@ Provides annualisation helpers, trade statistics, and full metric calculation.
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Optional
 
 import numpy as np
 import pandas as pd
 
+from backtest.metric_keys import DAILY_METRIC_DEFAULTS
 from backtest.models import FillRecord, TradeRecord
 
 # Return dispersion at or below this is float-error dust, not signal. It is the
@@ -22,154 +23,13 @@ _DEGENERATE_DISPERSION_ATOL = 1e-12
 
 # ─── Annualisation factor mapping ───
 
-# mootdx (A-share) and futu (HK + A-share) are equity sources, so they mirror
-# the tushare/akshare column: 252 trading days and a 240-minute session. HK
-# sessions are marginally longer (~330 min) — an approximation in line with the
-# rest of this annualisation table; the key fix is that intraday mootdx/futu no
-# longer fall back to the bars_per_day=1 default, which mis-annualised vol/Sharpe.
-_TRADING_DAYS = {
-    # existing
-    "tushare": 252, "yfinance": 252, "okx": 365, "akshare": 252, "ccxt": 365,
-    "mootdx": 252, "futu": 252, "mt5": 260,
-    # crypto
-    "binance": 365,
-    # Iranian crypto exchanges (24/7 markets, same annualisation as okx/ccxt)
-    "nobitex": 365, "wallex": 365,
-    # A-share equity
-    "baostock": 252, "tencent": 252, "eastmoney": 252, "sina": 252,
-    "gildata": 252,
-    # US / international equity
-    "yahoo": 252, "finnhub": 252, "alphavantage": 252, "tiingo": 252,
-    "fmp": 252, "stooq": 252, "longbridge": 252,
-    # resampling sources (local files / paid data — interval depends on source
-    # data granularity; model as US equity session as a conservative default)
-    "local": 252,
-    # Indian equity
-    "india_broker": 252,
-    # Korean equity (KRX)
-    "pykrx": 252,
-    # Brazilian equity (B3)
-    "b3_cotahist": 252,
-}
-# mt5 is a forex/CFD feed: 24x5 sessions → 260 trading days, 24h intraday bars.
-# US equity (yfinance-style): 6.5h sessions → 390 1m bars/day.
-# A-share equity (tushare-style): 4.0h sessions → 240 1m bars/day.
-# Crypto (okx/ccxt-style): 24h sessions → 1440 1m bars/day.
-# Indian equity: 6.25h sessions → 375 1m bars/day.
-# Korean equity (pykrx): 6.5h sessions → 390 1m bars/day. The loader itself
-# serves daily bars only, so the intraday rows exist to keep the table complete
-# (and correct if KRX intraday ever arrives under this key), not because pykrx
-# can return them.
-_BARS_PER_DAY = {
-    #  --- US/international equity (6.5h session) ---
-    "1m":  {"yfinance": 390, "yahoo": 390, "finnhub": 390, "alphavantage": 390,
-            "tiingo": 390, "fmp": 390, "stooq": 390, "longbridge": 390,
-            "local": 390,
-            # A-share equity (4.0h session)
-            "tushare": 240, "gildata": 240, "akshare": 240, "baostock": 240, "tencent": 240,
-            "eastmoney": 240, "sina": 240, "mootdx": 240, "futu": 240,
-            # crypto (24h)
-            "okx": 1440, "ccxt": 1440, "binance": 1440,
-            "nobitex": 1440, "wallex": 1440,
-            # forex/CFD (24h intraday)
-            "mt5": 1440,
-            # Indian equity (6.25h session)
-            "india_broker": 375,
-            # Korean equity (6.5h session, 09:00-15:30 KST)
-            "pykrx": 390,
-            # Brazilian equity (B3, 7h session 10:00-17:00 BRT; daily-only loader)
-            "b3_cotahist": 420,
-            },
-    "5m":  {"yfinance": 78,  "yahoo": 78,  "finnhub": 78,  "alphavantage": 78,
-            "tiingo": 78,  "fmp": 78,  "stooq": 78,  "longbridge": 78,
-            "local": 78,
-            "tushare": 48, "gildata": 48,  "akshare": 48,  "baostock": 48,  "tencent": 48,
-            "eastmoney": 48,  "sina": 48,  "mootdx": 48,  "futu": 48,
-            "okx": 288,  "ccxt": 288,  "binance": 288,
-            "nobitex": 288,  "wallex": 288,
-            "mt5": 288,
-            "india_broker": 75,
-            "pykrx": 78,
-            # Brazilian equity (B3, 7h session 10:00-17:00 BRT; daily-only loader)
-            "b3_cotahist": 84,
-            },
-    "15m": {"yfinance": 26,  "yahoo": 26,  "finnhub": 26,  "alphavantage": 26,
-            "tiingo": 26,  "fmp": 26,  "stooq": 26,  "longbridge": 26,
-            "local": 26,
-            "tushare": 16, "gildata": 16,  "akshare": 16,  "baostock": 16,  "tencent": 16,
-            "eastmoney": 16,  "sina": 16,  "mootdx": 16,  "futu": 16,
-            "okx": 96,   "ccxt": 96,   "binance": 96,
-            "nobitex": 96,   "wallex": 96,
-            "mt5": 96,
-            "india_broker": 25,
-            "pykrx": 26,
-            # Brazilian equity (B3, 7h session 10:00-17:00 BRT; daily-only loader)
-            "b3_cotahist": 28,
-            },
-    "30m": {"yfinance": 13,  "yahoo": 13,  "finnhub": 13,  "alphavantage": 13,
-            "tiingo": 13,  "fmp": 13,  "stooq": 13,  "longbridge": 13,
-            "local": 13,
-            "tushare": 8, "gildata": 8,   "akshare": 8,   "baostock": 8,   "tencent": 8,
-            "eastmoney": 8,   "sina": 8,   "mootdx": 8,   "futu": 8,
-            "okx": 48,   "ccxt": 48,   "binance": 48,
-            "nobitex": 48,   "wallex": 48,
-            "mt5": 48,
-            "india_broker": 13,
-            "pykrx": 13,
-            # Brazilian equity (B3, 7h session 10:00-17:00 BRT; daily-only loader)
-            "b3_cotahist": 14,
-            },
-    "1H":  {"yfinance": 7,   "yahoo": 7,   "finnhub": 7,   "alphavantage": 7,
-            "tiingo": 7,   "fmp": 7,   "stooq": 7,   "longbridge": 7,
-            "local": 7,
-            "tushare": 4, "gildata": 4,   "akshare": 4,   "baostock": 4,   "tencent": 4,
-            "eastmoney": 4,   "sina": 4,   "mootdx": 4,   "futu": 4,
-            "okx": 24,   "ccxt": 24,   "binance": 24,
-            "nobitex": 24,   "wallex": 24,
-            "mt5": 24,
-            "india_broker": 7,
-            "pykrx": 7,
-            # Brazilian equity (B3, 7h session 10:00-17:00 BRT; daily-only loader)
-            "b3_cotahist": 7,
-            },
-    "4H":  {"yfinance": 2,   "yahoo": 2,   "finnhub": 2,   "alphavantage": 2,
-            "tiingo": 2,   "fmp": 2,   "stooq": 2,   "longbridge": 2,
-            "local": 2,
-            "tushare": 1,   "gildata": 1,  "akshare": 1,   "baostock": 1,   "tencent": 1,
-            "eastmoney": 1,   "sina": 1,   "mootdx": 1,   "futu": 1,
-            "okx": 6,    "ccxt": 6,    "binance": 6,
-            "nobitex": 6,    "wallex": 6,
-            "mt5": 6,
-            "india_broker": 2,
-            "pykrx": 2,
-            # Brazilian equity (B3, 7h session 10:00-17:00 BRT; daily-only loader)
-            "b3_cotahist": 2,
-            },
-    "1D":  {"yfinance": 1,   "yahoo": 1,   "finnhub": 1,   "alphavantage": 1,
-            "tiingo": 1,   "fmp": 1,   "stooq": 1,   "longbridge": 1,
-            "local": 1,
-            "tushare": 1,   "gildata": 1,  "akshare": 1,   "baostock": 1,   "tencent": 1,
-            "eastmoney": 1,   "sina": 1,   "mootdx": 1,   "futu": 1,
-            "okx": 1,    "ccxt": 1,    "binance": 1,
-            "nobitex": 1,    "wallex": 1,
-            "mt5": 1,
-            "india_broker": 1,
-            "pykrx": 1,
-            # Brazilian equity (B3, 7h session 10:00-17:00 BRT; daily-only loader)
-            "b3_cotahist": 1,
-            },
-}
-
 # Weekly and monthly bars count calendar periods, whatever the market's
 # trading days: every week and every month holds one bar (#1479).
 _CALENDAR_BARS_PER_YEAR = {"1W": 52, "1M": 12}
 
-# Runner/loaders also emit these aliases; map them onto the table keys above.
-_SOURCE_ALIASES = {"yahoo": "yfinance", "binance": "ccxt"}
-
 
 def _normalize_interval(interval: str) -> str:
-    """Map project interval tokens onto ``_BARS_PER_DAY`` keys.
+    """Normalize project interval tokens for annualisation.
 
     Minute bars stay lowercase (``1m``); hour/day use the uppercase keys the
     table already stores (``1H`` / ``4H`` / ``1D``). Loaders accept both cases
@@ -189,27 +49,26 @@ def _normalize_interval(interval: str) -> str:
     return token
 
 
-def calc_bars_per_year(interval: str = "1D", source: str = "tushare") -> int:
-    """Number of bars per year for annualisation.
+def _market_bars_per_year(interval: str, market: str) -> int:
+    """Count bars using market sessions, including a partial final intraday bar."""
+    from src.data_gateway.calendars import _annual_sessions
 
-    Args:
-        interval: Bar size (1m / 5m / 15m / 30m / 1H / 4H / 1D / 1W / 1M),
-            case-insensitive like loaders accept (``1h`` → ``1H``, ``4h`` →
-            ``4H``, ``1d`` → ``1D``) except ``1M``, which is a month.
-        source: Data source (any VALID_SOURCES entry). Defaults to 252 days, 1 bar/day
-            when source is missing from the table.
+    token = _normalize_interval(interval)
+    if token in _CALENDAR_BARS_PER_YEAR:
+        return _CALENDAR_BARS_PER_YEAR[token]
+    days, minutes = _annual_sessions(market)
+    width = {"1m": 1, "5m": 5, "15m": 15, "30m": 30, "1H": 60, "4H": 240}.get(token)
+    return days if width is None else days * ((minutes + width - 1) // width)
 
-    Returns:
-        Bars per year.
-    """
-    interval_key = _normalize_interval(interval)
-    if interval_key in _CALENDAR_BARS_PER_YEAR:
-        return _CALENDAR_BARS_PER_YEAR[interval_key]
-    source_key = str(source or "").strip().lower()
-    source_key = _SOURCE_ALIASES.get(source_key, source_key)
-    trading_days = _TRADING_DAYS.get(source_key, 252)
-    bars_per_day = _BARS_PER_DAY.get(interval_key, {}).get(source_key, 1)
-    return trading_days * bars_per_day
+
+def _bars_for_instruments(interval: str, codes: Iterable[str]) -> int | None:
+    """Use elapsed time for mixed markets even when their nominal bar counts match."""
+    from backtest.engines._market_hooks import _detect_market
+
+    markets = {_detect_market(code) for code in codes}
+    if len(markets) != 1:
+        return None
+    return _market_bars_per_year(interval, markets.pop())
 
 
 def effective_bars_per_year(index: Any, default: int = 252) -> int:
@@ -523,49 +382,6 @@ def calc_turnover_series(positions: pd.DataFrame) -> pd.Series:
     return 0.5 * (filled - prev).abs().sum(axis=1)
 
 
-def calc_trade_turnover_series(
-    trades: List[TradeRecord],
-    equity_curve: pd.Series,
-) -> pd.Series:
-    """Per-bar turnover from actual entry and exit allocations.
-
-    Each filled leg contributes its margin-equivalent traded value. Dividing
-    gross traded value by twice the portfolio equity preserves the existing
-    convention: entering a 100% allocation counts as 0.5 and rotating a 100%
-    allocation between two assets counts as 1.0.
-
-    Args:
-        trades: Completed trades carrying actual entry/exit margin values.
-        equity_curve: Portfolio equity used to normalize traded values.
-
-    Returns:
-        Per-bar realized turnover aligned to ``equity_curve``. Bars without
-        fills are zero and remain part of the average-turnover denominator.
-    """
-    if equity_curve is None or equity_curve.empty:
-        return pd.Series(dtype=float)
-
-    traded_margin = pd.Series(0.0, index=equity_curve.index, dtype=float)
-    for trade in trades:
-        for timestamp, margin in (
-            (trade.entry_time, trade.entry_margin),
-            (trade.exit_time, trade.exit_margin),
-        ):
-            try:
-                margin_value = float(margin)
-            except (TypeError, ValueError):
-                continue
-            if (
-                timestamp in traded_margin.index
-                and np.isfinite(margin_value)
-                and margin_value > 0
-            ):
-                traded_margin.loc[timestamp] += margin_value
-
-    denominator = 2.0 * equity_curve.abs().replace(0.0, np.nan)
-    return (traded_margin / denominator).replace([np.inf, -np.inf], np.nan).fillna(0.0)
-
-
 def calc_fill_turnover_series(
     fills: List[FillRecord],
     equity_curve: pd.Series,
@@ -674,6 +490,7 @@ def calc_metrics(
     bench_ret: Optional[pd.Series] = None,
     positions: Optional[pd.DataFrame] = None,
     turnover_series: Optional[pd.Series] = None,
+    bars_per_day: float = 1.0,
 ) -> Dict[str, Any]:
     """Full set of performance metrics.
 
@@ -688,6 +505,9 @@ def calc_metrics(
             turnover fallback when ``turnover_series`` is not supplied.
         turnover_series: Actual per-bar execution turnover (optional). When
             supplied, it takes precedence over position-implied turnover.
+        bars_per_day: Bars per trading day, to report ``avg_holding_days`` in
+            days (24 for 1H crypto, 1/5 for weekly equity bars). The default
+            1.0 leaves it in bars, which is days for daily bars.
 
     Returns:
         Metrics dictionary (compatible with daily_portfolio format).
@@ -837,7 +657,11 @@ def calc_metrics(
         "profit_loss_ratio": trade_stats["profit_loss_ratio"],
         "profit_factor": trade_stats["profit_factor"],
         "max_consecutive_loss": trade_stats["max_consecutive_loss"],
-        "avg_holding_days": trade_stats["avg_holding_bars"],
+        "avg_holding_days": (
+            round(trade_stats["avg_holding_bars"] / bars_per_day, 2)
+            if bars_per_day > 0 and bars_per_day != 1.0
+            else trade_stats["avg_holding_bars"]
+        ),
         "trade_count": len(trades),
         "benchmark_return": round(bench_return, 6),
         "excess_return": round(excess, 6),
@@ -855,16 +679,4 @@ def calc_metrics(
 
 def _empty_metrics(initial_cash: float) -> Dict[str, Any]:
     """Return zero-valued metrics when no data is available."""
-    return {
-        "final_value": initial_cash,
-        "total_return": 0, "annual_return": 0, "max_drawdown": 0,
-        "sharpe": 0, "calmar": 0, "sortino": 0,
-        "win_rate": 0, "profit_loss_ratio": 0, "profit_factor": 0,
-        "max_consecutive_loss": 0, "avg_holding_days": 0, "trade_count": 0,
-        "benchmark_return": 0, "excess_return": 0, "information_ratio": 0,
-        "tracking_error": 0.0, "benchmark_beta": 0.0,
-        "avg_turnover": 0.0, "total_turnover": 0.0,
-        # No return sample: the ratios are undefined, as in _tail_shape.
-        "omega_ratio": None, "tail_ratio": None,
-        "return_skew": 0.0, "return_kurtosis": 0.0,
-    }
+    return {**DAILY_METRIC_DEFAULTS, "final_value": initial_cash}

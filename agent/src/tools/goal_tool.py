@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+from src.utils.file_hash import file_sha256
 from src.tools.path_utils import FileRoots
 
-import hashlib
 import json
 from pathlib import Path
 from typing import Any, Callable
@@ -149,15 +149,6 @@ def _coerce_audit_rows(
     return rows
 
 
-def _sha256_file(path: Path) -> str:
-    """Return the sha256 digest for a local artifact."""
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 def _trace_fields_from_runtime(kwargs: dict[str, Any], *, roots: FileRoots) -> tuple[str | None, str | None, str | None]:
     """Resolve host-injected run metadata into ledger-verifiable evidence fields."""
     run_id = str(kwargs.get("run_id") or "").strip() or None
@@ -192,9 +183,27 @@ def _trace_fields_from_runtime(kwargs: dict[str, Any], *, roots: FileRoots) -> t
             artifact_candidate = resolved
 
     if artifact_candidate is not None and artifact_candidate.is_file() and not artifact_hash:
-        artifact_hash = _sha256_file(artifact_candidate)
+        artifact_hash = file_sha256(artifact_candidate)
 
     return run_id, artifact_path, artifact_hash
+
+
+def _session_parameter() -> dict[str, str]:
+    return {
+        "type": "string",
+        "description": "Optional session id. Omit when the host runtime injected the current session.",
+    }
+
+
+def _goal_write_parameters() -> dict[str, dict[str, str]]:
+    return {
+        "session_id": _session_parameter(),
+        "goal_id": {"type": "string", "description": "Optional goal id. Defaults to the current goal."},
+        "expected_goal_id": {
+            "type": "string",
+            "description": "Optional stale-write guard. Defaults to goal_id.",
+        },
+    }
 
 
 class _GoalToolBase(FileBoundTool, BaseTool):
@@ -226,6 +235,25 @@ class _GoalToolBase(FileBoundTool, BaseTool):
         value = str(kwargs.get("session_id") or self._default_session_id or "").strip()
         return value or None
 
+    def _goal_context(
+        self, session_id: str, kwargs: dict[str, Any], *, normalize_ids: bool = True,
+    ) -> tuple[dict[str, Any] | None, str, str]:
+        """Resolve the current snapshot and the requested mutation's target IDs.
+
+        Evidence-tool goal IDs retain their literal spelling. Status/objective mutations
+        already normalize surrounding whitespace before the stale-write check.
+        """
+        snapshot = self._store.get_current_snapshot(session_id)
+        goal_id = str(kwargs.get("goal_id") or "")
+        if normalize_ids:
+            goal_id = goal_id.strip()
+        if not goal_id and snapshot is not None:
+            goal_id = str(snapshot["goal"]["goal_id"])
+        expected_goal_id = str(kwargs.get("expected_goal_id") or goal_id)
+        if normalize_ids:
+            expected_goal_id = expected_goal_id.strip()
+        return snapshot, goal_id, expected_goal_id
+
     def _emit(self, event_type: str, data: dict[str, Any]) -> None:
         """Best-effort host event emission for goal mutations."""
         if self._event_callback is None:
@@ -245,14 +273,12 @@ class StartResearchGoalTool(_GoalToolBase):
         "Use for long-running research tasks, multi-step market analysis, or "
         "evidence-driven conclusions. Research-only; live trading objectives are rejected."
     )
+    catalog_summary = "Start or replace the session's finance research goal for long multi-step analysis; research-only."
     is_readonly = False
     parameters = {
         "type": "object",
         "properties": {
-            "session_id": {
-                "type": "string",
-                "description": "Optional session id. Omit when the host runtime injected the current session.",
-            },
+            "session_id": _session_parameter(),
             "objective": {
                 "type": "string",
                 "description": "Research-only goal objective.",
@@ -317,23 +343,16 @@ class UpdateResearchGoalStatusTool(_GoalToolBase):
 
     name = "update_research_goal_status"
     description = (
-        "Update the current finance research goal status. Use this to complete, "
-        "cancel, block, pause, or mark a goal as needing more evidence after an audit. "
+        "Move the current finance research goal to another lifecycle status: complete, "
+        "cancel, block, pause, or mark as needing more evidence after an audit. "
         "Completion requires an audit row for every required criterion with verified evidence."
     )
+    catalog_summary = "Complete, cancel, block or pause the current research goal after an audit of its criteria."
     is_readonly = False
     parameters = {
         "type": "object",
         "properties": {
-            "session_id": {
-                "type": "string",
-                "description": "Optional session id. Omit when the host runtime injected the current session.",
-            },
-            "goal_id": {"type": "string", "description": "Optional goal id. Defaults to the current goal."},
-            "expected_goal_id": {
-                "type": "string",
-                "description": "Optional stale-write guard. Defaults to goal_id.",
-            },
+            **_goal_write_parameters(),
             "status": {
                 "type": "string",
                 "enum": [status.value for status in GoalStatus],
@@ -361,8 +380,12 @@ class UpdateResearchGoalStatusTool(_GoalToolBase):
                                 "unsatisfied",
                             ],
                         },
-                        "evidence_ids": {"type": "array", "items": {"type": "string"}},
-                        "notes": {"type": "string"},
+                        "evidence_ids": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "evidence_id values (ev_...) from add_goal_evidence that support the result.",
+                        },
+                        "notes": {"type": "string", "description": "Optional note on this criterion."},
                     },
                     "required": ["result"],
                 },
@@ -390,13 +413,9 @@ class UpdateResearchGoalStatusTool(_GoalToolBase):
         if not session_id:
             return _json_error("session_id is required")
         try:
-            snapshot = self._store.get_current_snapshot(session_id)
-            goal_id = str(kwargs.get("goal_id") or "").strip()
+            snapshot, goal_id, expected_goal_id = self._goal_context(session_id, kwargs)
             if not goal_id:
-                if snapshot is None:
-                    return _json_error("no current goal for this session", error_type="not_found")
-                goal_id = str(snapshot["goal"]["goal_id"])
-            expected_goal_id = str(kwargs.get("expected_goal_id") or goal_id).strip()
+                return _json_error("no current goal for this session", error_type="not_found")
             status = GoalStatus(str(kwargs.get("status") or "").strip())
             self._store.update_status(
                 session_id=session_id,
@@ -430,19 +449,12 @@ class UpdateResearchGoalTool(_GoalToolBase):
         "as research progresses; it keeps the same goal id, criteria, and evidence. "
         "To replace the goal entirely, use start_research_goal instead."
     )
+    catalog_summary = "Reword the current research goal's objective or summary in place; to replace it use start_research_goal."
     is_readonly = False
     parameters = {
         "type": "object",
         "properties": {
-            "session_id": {
-                "type": "string",
-                "description": "Optional session id. Omit when the host runtime injected the current session.",
-            },
-            "goal_id": {"type": "string", "description": "Optional goal id. Defaults to the current goal."},
-            "expected_goal_id": {
-                "type": "string",
-                "description": "Optional stale-write guard. Defaults to goal_id.",
-            },
+            **_goal_write_parameters(),
             "objective": {"type": "string", "description": "Replacement research objective."},
             "ui_summary": {"type": "string", "description": "Replacement compact display summary."},
         },
@@ -465,13 +477,9 @@ class UpdateResearchGoalTool(_GoalToolBase):
         if objective is None and ui_summary is None:
             return _json_error("objective or ui_summary is required")
         try:
-            snapshot = self._store.get_current_snapshot(session_id)
-            goal_id = str(kwargs.get("goal_id") or "").strip()
+            _, goal_id, expected_goal_id = self._goal_context(session_id, kwargs)
             if not goal_id:
-                if snapshot is None:
-                    return _json_error("no current goal for this session", error_type="not_found")
-                goal_id = str(snapshot["goal"]["goal_id"])
-            expected_goal_id = str(kwargs.get("expected_goal_id") or goal_id).strip()
+                return _json_error("no current goal for this session", error_type="not_found")
             self._store.update_goal(
                 session_id=session_id,
                 goal_id=goal_id,
@@ -498,13 +506,11 @@ class GetResearchGoalTool(_GoalToolBase):
         "canonical completion_contract. Call immediately before completion or "
         "after a completion validation error."
     )
+    catalog_summary = "Read the current research goal with its criteria, evidence and completion contract."
     parameters = {
         "type": "object",
         "properties": {
-            "session_id": {
-                "type": "string",
-                "description": "Optional session id. Omit when the host runtime injected the current session.",
-            },
+            "session_id": _session_parameter(),
         },
         "required": [],
     }
@@ -541,19 +547,12 @@ class AddGoalEvidenceTool(_GoalToolBase):
         "not attributable to one tool call. The runtime validates single-tool ids against calls "
         "actually observed in this run; evidence_id (ev_...) identifies the goal-ledger row, not a tool result."
     )
+    catalog_summary = "Attach an evidence note, artifact or tool result to the current research goal, linked to a criterion."
     is_readonly = False
     parameters = {
         "type": "object",
         "properties": {
-            "session_id": {
-                "type": "string",
-                "description": "Optional session id. Omit when the host runtime injected the current session.",
-            },
-            "goal_id": {"type": "string", "description": "Optional goal id. Defaults to the current goal."},
-            "expected_goal_id": {
-                "type": "string",
-                "description": "Optional stale-write guard. Defaults to goal_id.",
-            },
+            **_goal_write_parameters(),
             "criterion_id": {"type": "string", "description": "Criterion id to satisfy."},
             "criterion_index": {
                 "type": "integer",
@@ -564,7 +563,7 @@ class AddGoalEvidenceTool(_GoalToolBase):
             "run_id": {"type": "string", "description": "Optional local run id that produced this evidence."},
             "run_dir": {
                 "type": "string",
-                "description": "Optional host-injected current run directory. Omit unless provided by the runtime.",
+                "description": "Host-injected run directory; omit unless the runtime provided it.",
             },
             "provenance_kind": {
                 "type": "string",
@@ -620,12 +619,11 @@ class AddGoalEvidenceTool(_GoalToolBase):
         if not session_id:
             return _json_error("session_id is required")
         try:
-            snapshot = self._store.get_current_snapshot(session_id)
+            snapshot, goal_id, expected_goal_id = self._goal_context(
+                session_id, kwargs, normalize_ids=False,
+            )
             if snapshot is None:
                 return _json_error("no current goal for this session", error_type="not_found")
-
-            goal_id = str(kwargs.get("goal_id") or snapshot["goal"]["goal_id"])
-            expected_goal_id = str(kwargs.get("expected_goal_id") or goal_id)
             criterion_id = str(kwargs.get("criterion_id") or "").strip() or None
             if criterion_id is None and kwargs.get("criterion_index") is not None:
                 index = int(kwargs["criterion_index"])

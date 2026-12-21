@@ -83,6 +83,26 @@ _ASISTENTE_CASA_REPLAYABLE_READS = frozenset(
 )
 
 
+def authorization_config(server: MCPServerConfig) -> MCPServerConfig:
+    """Allow time for interactive OAuth without shortening existing limits.
+
+    Args:
+        server: Saved broker server configuration.
+
+    Returns:
+        A configuration with both handshake deadlines raised if needed.
+    """
+    from src.config.accessor import get_env_config
+
+    seconds = get_env_config().agent_tuning.vibe_live_authorize_timeout_s
+    minimum = float(seconds) if seconds > 0 else 300.0
+    updates = {
+        key: minimum for key in ("init_timeout", "tool_timeout")
+        if float(getattr(server, key) or 0) < minimum
+    }
+    return server.model_copy(update=updates) if updates else server
+
+
 def _fingerprint(text: str) -> str:
     """One-way fingerprint for a cache-key component that may carry secrets."""
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
@@ -251,6 +271,7 @@ def _make_cache_key(server_name: str, server_config: "MCPServerConfig") -> tuple
         str(server_config.args or []),
         str(sorted((server_config.env or {}).items())),
         str(sorted(server_config.enabled_tools or [])),
+        str(sorted(server_config.readonly_tools or [])),
         _fingerprint(server_config.url or ""),
         _fingerprint(str(sorted((server_config.headers or {}).items()))),
         _fingerprint_auth(server_config.auth),
@@ -260,8 +281,8 @@ def _make_cache_key(server_name: str, server_config: "MCPServerConfig") -> tuple
 def invalidate_mcp_specs_cache() -> None:
     """Clear the MCP tool discovery cache.
 
-    Called by SwarmRuntime at the start of each run to ensure fresh
-    discovery when operator config may have changed between runs.
+    Desk refreshes discovery before loading explicitly requested remote tools
+    so a change in server capabilities takes effect between runs.
     """
     with _MCP_SPECS_LOCK:
         _MCP_SPECS_CACHE.clear()
@@ -313,6 +334,9 @@ class MCPRemoteToolSpec:
             These are advisory hints from a possibly-untrusted server and must
             never be the sole basis for relaxing safety — the live classification
             layer (P1) treats them as one tier behind the curated map.
+        operator_readonly: The operator listed this tool in the server's
+            ``readonly_tools``; it is then classified read-only like a tool
+            whose server sends ``readOnlyHint=True``.
     """
 
     server_name: str
@@ -321,6 +345,7 @@ class MCPRemoteToolSpec:
     description: str
     parameters: dict[str, Any]
     annotations: mcp_types.ToolAnnotations | None = None
+    operator_readonly: bool = False
 
 
 def build_mcp_tool_wrappers(
@@ -628,6 +653,7 @@ class MCPServerAdapter:
                     description=(tool.description or f"Remote MCP tool {tool.name} from {self.server_name}."),
                     parameters=normalize_mcp_tool_schema(getattr(tool, "inputSchema", None)),
                     annotations=getattr(tool, "annotations", None),
+                    operator_readonly=_tool_is_enabled(tool.name, self.server_config.readonly_tools or []),
                 )
             )
 

@@ -27,6 +27,7 @@ import pytest
 
 # (tool, param) pairs that are list/dict-typed in agent/mcp_server.py.
 LIST_DICT_PARAMS = {
+    "alpha_bench": ("costs",),
     "start_research_goal": ("criteria",),
     "add_goal_evidence": (
         "symbol_universe",
@@ -36,11 +37,10 @@ LIST_DICT_PARAMS = {
     ),
     "update_research_goal_status": ("audit",),
     "analyze_options_payoff": ("legs", "scenario_iv_values", "expiry_spot_values", "alternatives"),
-    "run_swarm": ("variables",),
+    "run_desk": ("variables", "proposal"),
     "get_market_data": ("codes",),
     "get_fund_flow": ("codes",),
     "get_stock_profile": ("sections",),
-    "run_shadow_backtest": ("markets",),
 }
 
 
@@ -120,11 +120,38 @@ def test_coerce_json_string_passes_through_everything_else(mcp_server) -> None:
 # ---------------------------------------------------------------------------
 
 
+def test_run_desk_accepts_structured_variables_sent_as_json(mcp_server, monkeypatch):
+    def kickoff(playbook, **kwargs):
+        assert playbook.definition_id == "builtin/investment_committee"
+        assert "target: NVDA.US" in playbook.goal
+        assert "market: US" in playbook.goal
+        return "mcp-desk"
+
+    monkeypatch.setattr("src.desk.lead.start_desk_run", kickoff)
+    result = asyncio.run(mcp_server.mcp.call_tool("run_desk", {
+        "prompt": "请用投委研究台分析 NVDA.US",
+        "variables": '{"target":"NVDA.US","market":"US"}',
+    }))
+    assert '"run_id": "mcp-desk"' in _text(result)
+
+
+def test_run_desk_composes_without_launching(mcp_server, tmp_path, monkeypatch):
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    result = asyncio.run(mcp_server.mcp.call_tool("run_desk", {
+        "action": "compose", "prompt": "Compare funds",
+        "proposal": '{"title":"Review","seats":[{"id":"fund","role":"fund_selection"}],"sections":["Risk"]}',
+    }))
+    assert '"status": "saved"' in _text(result)
+    assert "/desk/edit?id=user/" in _text(result)
+    assert not (tmp_path / "swarm" / "runs").exists()
+
+
 def test_optional_string_list_is_coerced(mcp_server, tmp_path, monkeypatch) -> None:
-    """run_shadow_backtest.markets as a JSON string must not fail validation."""
+    """start_research_goal.criteria as a JSON string must not fail validation."""
     from src.goal import GoalStore
 
-    monkeypatch.setattr(mcp_server, "_goal_store", GoalStore(db_path=tmp_path / "g.db"))
+    injected_store = GoalStore(db_path=tmp_path / "g.db")
+    monkeypatch.setattr(mcp_server, "_get_goal_store", lambda: injected_store)
     monkeypatch.setattr(mcp_server, "_mcp_session_id", None)
 
     result = asyncio.run(
@@ -159,7 +186,8 @@ def test_real_containers_still_work(mcp_server, tmp_path, monkeypatch) -> None:
     """Well-behaved clients sending real arrays/objects are unaffected."""
     from src.goal import GoalStore
 
-    monkeypatch.setattr(mcp_server, "_goal_store", GoalStore(db_path=tmp_path / "g.db"))
+    injected_store = GoalStore(db_path=tmp_path / "g.db")
+    monkeypatch.setattr(mcp_server, "_get_goal_store", lambda: injected_store)
     monkeypatch.setattr(mcp_server, "_mcp_session_id", None)
 
     result = asyncio.run(

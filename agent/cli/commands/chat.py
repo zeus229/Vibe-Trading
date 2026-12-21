@@ -2,32 +2,16 @@
 
 from __future__ import annotations
 
-
-from typing import Any, Optional
+from typing import Any
 
 from rich.console import Console
 from rich.panel import Panel
 from rich.text import Text
 
+from cli.commands.common import _dispatch_slash, queue_prompt
 from cli.theme import get_console
 
 
-def _resolve_console(console: Optional[Console] = None) -> Console:
-    """Return the shared CLI console, or a caller-supplied override."""
-    if console is not None:
-        return console
-    return get_console()
-
-
-def _coming_soon(command: str, *, hint: str) -> int:
-    """Render the placeholder panel for not-yet-wired commands."""
-    console = _resolve_console()
-    body = Text()
-    body.append(f"/{command} is not yet wired up to the interactive CLI.\n\n", style="dim")
-    body.append("Until then: ", style="dim")
-    body.append(hint, style="bold")
-    console.print(Panel(body, title=f"/{command}", border_style="dim", padding=(1, 2)))
-    return 0
 
 
 # /model
@@ -55,7 +39,7 @@ def _change_session_model(ctx: Any, args: tuple[str, ...]) -> int:
     from src.providers.selection import ModelSelection, ModelSelectionError, validate_model_selection
     from src.session.model_selection import set_model_selection
 
-    console = _resolve_console()
+    console = get_console()
     action, rest = args[0].lower(), args[1:]
     if not (action == "clear" and not rest) and not (action == "set" and len(rest) in (2, 3)):
         console.print(Text(f"Usage: {_MODEL_USAGE}", style="bold red"))
@@ -97,20 +81,14 @@ def cmd_model(ctx: Any = None, *args: str) -> int:
     """
     if args:
         return _change_session_model(ctx, args)
-    console = _resolve_console()
+    console = get_console()
     try:
         from cli.commands.providers import _show_settings
 
         _show_settings()
-    except Exception as exc:  # noqa: BLE001 — legacy may be absent on partial install
-        from src.config.accessor import get_env_config
-
-        cfg = get_env_config()
-        provider = cfg.llm.langchain_provider or "(not set)"
-        model = cfg.llm.langchain_model_name or "(not set)"
-        console.print(Text(f"Provider: {provider}", style="bold"))
-        console.print(Text(f"Model:    {model}", style="bold"))
-        console.print(Text(f"(legacy _show_settings unavailable: {exc})", style="dim"))
+    except Exception:
+        console.print(Text("Unable to read model settings. Check your provider configuration.", style="bold red"))
+        return 1
 
     try:
         from src.session.model_selection import effective_model_selection
@@ -148,13 +126,14 @@ def cmd_compact(ctx: Any = None, *args: str) -> int:
     Returns:
         Zero on success, or one if no session is active or compaction fails.
     """
-    console = _resolve_console()
+    console = get_console()
     session_id = getattr(ctx, "session_id", None)
     if not session_id:
         console.print(Text("Start or resume a session before using /compact.", style="bold red"))
         return 1
     try:
         import asyncio
+
         from cli.commands.common import run_with_session_service
         from cli.main import _session_store
 
@@ -171,7 +150,7 @@ def cmd_compact(ctx: Any = None, *args: str) -> int:
     return 0
 
 
-# /clear, /journal, /shadow, /swarm, /debug, /quit
+# /clear, /journal, /shadow, /desk, /debug, /quit
 
 
 def cmd_clear(ctx: Any = None, *args: str) -> int:  # noqa: ARG001
@@ -184,17 +163,17 @@ def cmd_clear(ctx: Any = None, *args: str) -> int:  # noqa: ARG001
     Returns:
         Zero after the screen and session reset attempts.
     """
-    console = _resolve_console()
+    console = get_console()
     try:
         console.clear()
     except Exception:  # noqa: BLE001 — clear can fail on dumb terminals
         pass
-    # Reuse startup stats so the redrawn banner shows the current counts.
+    # Resolve the current model when redrawing the banner.
     try:
-        from cli.intro import print_banner
-        from cli.main import _collect_banner_stats
+        from cli.main import _probe_model_name
+        from cli.ui.banner import print_banner
 
-        print_banner(console, **_collect_banner_stats())
+        print_banner(console, model=_probe_model_name())
     except Exception:  # noqa: BLE001
         console.print(Text("Conversation cleared.", style="dim"))
     # Start a fresh session so clearing the screen also clears model history.
@@ -209,17 +188,6 @@ def cmd_clear(ctx: Any = None, *args: str) -> int:  # noqa: ARG001
     return 0
 
 
-def _queue_prompt(ctx: Any, prompt: str) -> bool:
-    """Stash ``prompt`` on ``ctx.pending_prompt`` for the loop to consume."""
-    if ctx is None or not hasattr(ctx, "pending_prompt"):
-        return False
-    try:
-        ctx.pending_prompt = prompt
-        return True
-    except Exception:  # noqa: BLE001 — never crash the slash dispatch
-        return False
-
-
 def cmd_journal(ctx: Any = None, *args: str) -> int:
     """Queue an agent turn to analyze a trade journal.
 
@@ -230,7 +198,7 @@ def cmd_journal(ctx: Any = None, *args: str) -> int:
     Returns:
         Zero after queuing a prompt or printing instructions.
     """
-    console = _resolve_console()
+    console = get_console()
     path = " ".join(args).strip()
     if not path:
         body = Text()
@@ -244,56 +212,55 @@ def cmd_journal(ctx: Any = None, *args: str) -> int:
         return 0
 
     prompt = f"Analyze my trade journal at {path}"
-    if _queue_prompt(ctx, prompt):
-        console.print(Text(f"→ Running: {prompt}", style="dim"))
-        return 0
-    # Fallback when the context does not support queuing (legacy callers).
-    console.print(Text(f'Type: "{prompt}"', style="bold"))
-    return 0
+    return _queue_or_print(ctx, prompt, console)
 
 
 def cmd_shadow(ctx: Any = None, *args: str) -> int:
-    """Queue a Shadow Account agent turn.
+    """Queue a personal strategy import or review of historical tracking results.
 
     Args:
         ctx: Optional interactive context accepting a pending prompt.
-        *args: Optional trade-journal path tokens. With no path, the prompt requests the latest
-            dashboard report.
+        *args: Optional trade-journal path tokens. With no path, the prompt requests a review of
+            existing strategies and shadow tracking.
 
     Returns:
         Zero after queuing or printing the prompt.
     """
-    console = _resolve_console()
+    console = get_console()
     path = " ".join(args).strip()
     if path:
-        prompt = f"Train a shadow account from my trade journal at {path}"
+        prompt = f"Learn my personal strategy from the trade journal at {path}. Ask for missing inputs before import. Do not start shadow tracking."
     else:
-        prompt = "Open the shadow account dashboard and show the latest report"
+        prompt = "Review my saved personal strategies and existing shadow tracking results. Keep historical simulations separate from forward performance."
 
-    if _queue_prompt(ctx, prompt):
+    return _queue_or_print(ctx, prompt, console)
+
+
+def _queue_or_print(ctx: Any, prompt: str, console: Console) -> int:
+    if queue_prompt(ctx, prompt):
         console.print(Text(f"→ Running: {prompt}", style="dim"))
         return 0
     console.print(Text(f'Type: "{prompt}"', style="bold"))
     return 0
 
 
-def cmd_swarm(ctx: Any = None, *args: str) -> int:  # noqa: ARG001
-    """Dispatch to the canonical swarm slash command module.
+def cmd_desk(ctx: Any = None, *args: str) -> int:  # noqa: ARG001
+    """Dispatch to the canonical Desk slash command module.
 
     Args:
         ctx: Unused interactive context.
-        *args: Swarm subcommand and arguments joined into a command line.
+        *args: Desk subcommand and arguments joined into a command line.
 
     Returns:
-        Swarm handler's exit status, or one if dispatch raises an exception.
+        Desk handler's exit status, or one if dispatch raises an exception.
     """
     try:
-        from cli.commands.swarm import dispatch
+        from cli.commands.desk_slash import dispatch
 
         return dispatch(" ".join(args))
     except Exception as exc:  # noqa: BLE001
-        console = _resolve_console()
-        console.print(Text(f"/swarm failed: {exc}", style="bold red"))
+        console = get_console()
+        console.print(Text(f"/desk failed: {exc}", style="bold red"))
         return 1
 
 
@@ -302,12 +269,15 @@ def cmd_debug(ctx: Any = None, *args: str) -> int:  # noqa: ARG001
 
     Args:
         ctx: Interactive context holding the debug flag, if supported.
-        *args: Unused slash-command arguments.
+        *args: Extra arguments are rejected.
 
     Returns:
-        Zero after toggling or printing a configuration hint, or one if the toggle fails.
+        Zero after toggling or one for invalid arguments or a missing interactive context.
     """
-    console = _resolve_console()
+    console = get_console()
+    if args:
+        console.print(Text("Usage: /debug", style="bold red"))
+        return 1
     if ctx is not None and hasattr(ctx, "debug"):
         try:
             ctx.debug = not bool(getattr(ctx, "debug", False))
@@ -325,10 +295,8 @@ def cmd_debug(ctx: Any = None, *args: str) -> int:  # noqa: ARG001
         except Exception as exc:  # noqa: BLE001
             console.print(Text(f"/debug toggle failed: {exc}", style="bold red"))
             return 1
-    return _coming_soon(
-        "debug",
-        hint="set `VIBE_TRADING_DEBUG=1` and restart for verbose logging.",
-    )
+    console.print(Text("/debug requires an interactive session.", style="bold red"))
+    return 1
 
 
 def cmd_quit(ctx: Any = None, *args: str) -> int:  # noqa: ARG001
@@ -352,7 +320,7 @@ _DISPATCH = {
     "clear": cmd_clear,
     "journal": cmd_journal,
     "shadow": cmd_shadow,
-    "swarm": cmd_swarm,
+    "desk": cmd_desk,
     "debug": cmd_debug,
     "quit": cmd_quit,
 }
@@ -369,12 +337,7 @@ def run(ctx: Any = None, command: str = "model", *args: str) -> int:
     Returns:
         Handler exit status, or one for an unknown command.
     """
-    handler = _DISPATCH.get(command)
-    if handler is None:
-        console = _resolve_console()
-        console.print(Text(f"Unknown chat command: /{command}", style="bold red"))
-        return 1
-    return handler(ctx, *args)
+    return _dispatch_slash("chat", _DISPATCH, ctx, command, *args)
 
 
 __all__ = [
@@ -384,7 +347,7 @@ __all__ = [
     "cmd_clear",
     "cmd_journal",
     "cmd_shadow",
-    "cmd_swarm",
+    "cmd_desk",
     "cmd_debug",
     "cmd_quit",
 ]

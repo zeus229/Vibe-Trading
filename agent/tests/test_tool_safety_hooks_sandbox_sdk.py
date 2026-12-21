@@ -181,6 +181,35 @@ def test_post_tool_hook_receives_redacted_worker_exception(monkeypatch):
     assert json.loads(payload["result"])["error"] == "worker failed: api_key=[redacted]"
 
 
+def test_post_tool_hook_status_matches_the_transcript_for_a_returned_error(monkeypatch):
+    """A tool that returns an error payload is not an ``ok`` call to a hook (#2535)."""
+    from src.product.tool_results import _is_tool_success
+
+    registry = ToolRegistry(policy=ToolPolicy.from_config(get_env_config()))
+    registry.register(_ProbeTool())
+    events = []
+
+    def observe(event, payload):
+        events.append((event, payload))
+        return SimpleNamespace(denied=False)
+
+    registry.hooks = SimpleNamespace(run=observe)
+    runtime = AgentRuntime(registry, SimpleNamespace())
+    returned = {
+        "missing": json.dumps({"status": "error", "error": "File not found"}),
+        "present": json.dumps({"status": "ok", "content": "text"}),
+    }
+    for call_id, payload in returned.items():
+        monkeypatch.setattr(registry, "execute", lambda *_args, payload=payload: payload)
+        runtime.invocation._invoke_tool("hook_probe", {}, call_id=call_id)
+
+    statuses = {p["call_id"]: p["status"] for event, p in events if event == "PostToolUse"}
+    assert statuses == {
+        call_id: "ok" if _is_tool_success(payload) else "error" for call_id, payload in returned.items()
+    }
+    assert statuses == {"missing": "error", "present": "ok"}
+
+
 def test_deferred_exposure_keeps_host_denials_and_resource_bindings(tmp_path):
     from src.product.tool_loading import DeferredToolRegistry
     from src.tools.background_tools import BackgroundManager
@@ -199,3 +228,13 @@ def test_deferred_exposure_keeps_host_denials_and_resource_bindings(tmp_path):
     assert json.loads(result)["error_code"] == "hook_denied"
     assert runtime.registry.sandbox is parent.sandbox
     assert runtime._background_manager is parent.background
+
+
+@pytest.mark.parametrize("raw", ["inf", "1e300"])
+def test_invalid_hook_timeout_does_not_deny_a_healthy_command(tmp_path, monkeypatch, raw):
+    _write_hooks(tmp_path, "PreToolUse", "printf '{}'")
+    monkeypatch.setenv("VIBE_TRADING_HOOK_TIMEOUT_SECONDS", raw)
+    manager = HookManager(tmp_path)
+    assert manager.timeout_seconds == 10
+    assert not manager.run("PreToolUse", {"tool_name": "x"}).denied
+    assert HookManager(tmp_path, timeout_seconds=float("nan")).timeout_seconds == 10

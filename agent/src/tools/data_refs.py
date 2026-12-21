@@ -7,7 +7,7 @@ import json
 import re
 from typing import Any
 
-from src.tools.path_utils import FileRoots, allowed_file_roots, resolve_safe_path
+from src.tools.path_utils import FileRoots, allowed_file_roots, resolve_safe_path, session_workspace_for_run
 
 
 def resolve_json_pointer(data: Any, pointer: str) -> tuple[Any, bool]:
@@ -47,12 +47,31 @@ def resolve_json_pointer(data: Any, pointer: str) -> tuple[Any, bool]:
     return data, sampled
 
 
+def _csv_rows_sampled(rows: list[dict], pointer: str) -> bool:
+    """Report whether the CSV rows a pointer selects carry a true ``sampled`` cell.
+
+    A market-data CSV export marks every row of a sampled series in its ``sampled``
+    column; the JSON ``truncated`` flag has no counterpart once rows are parsed.
+
+    Args:
+        rows: Parsed CSV records, one dict per row.
+        pointer: Already validated JSON pointer into ``rows``.
+
+    Returns:
+        True when the selected row, or any row for a whole-file selection, is sampled.
+    """
+    tokens = pointer.split("/")[1:]
+    selected = [rows[int(tokens[0])]] if tokens else rows
+    return any(str(row.get("sampled")).strip().lower() == "true" for row in selected)
+
+
 def resolve_data_refs(value: Any, run_dir: str | None, sources: list[dict], *, roots: FileRoots) -> Any:
     """Resolve nested JSON/CSV references and record their calculation basis.
 
     Args:
         value: Argument tree; references use a sole ``__data_ref__`` key.
-        run_dir: Current task workspace, subject to the ordinary read boundary.
+        run_dir: Current task workspace, subject to the ordinary read boundary; the
+            workspace of the session that owns it is readable too.
         sources: Receives file hashes, projections and observation coverage.
         roots: File roots authorized by the host.
 
@@ -74,16 +93,23 @@ def resolve_data_refs(value: Any, run_dir: str | None, sources: list[dict], *, r
     ref = value["__data_ref__"]
     if not isinstance(ref, dict) or not isinstance(ref.get("path"), str):
         raise ValueError("__data_ref__ needs a path; use the data tool's _result_file.path")
-    path = resolve_safe_path(ref["path"], run_dir, allowed_file_roots(roots=roots), purpose="file", roots=roots)
+    allowed = allowed_file_roots(roots=roots)
+    # The active run's own session workspace, as read_file grants it: an
+    # oversized tool result of this session is saved there.
+    workspace = session_workspace_for_run(run_dir, roots=roots) if run_dir else None
+    if workspace is not None:
+        allowed.append(workspace)
+    path = resolve_safe_path(ref["path"], run_dir, allowed, purpose="file", roots=roots)
     raw = path.read_bytes()
     digest = hashlib.sha256(raw).hexdigest()
     if ref.get("sha256") and ref["sha256"] != digest:
         raise ValueError("Data file changed since the supplied sha256; read the current result")
+    csv_rows = None
     if path.suffix.lower() == ".json":
         data = json.loads(raw)
     elif path.suffix.lower() == ".csv":
         import io
-        data = pd.read_csv(io.BytesIO(raw)).to_dict(orient="records")
+        data = csv_rows = pd.read_csv(io.BytesIO(raw)).to_dict(orient="records")
     else:
         raise ValueError("Data references support JSON and CSV only")
     provenance = data.get("_provenance") if isinstance(data, dict) else None
@@ -91,6 +117,8 @@ def resolve_data_refs(value: Any, run_dir: str | None, sources: list[dict], *, r
     data, sampled = resolve_json_pointer(data, pointer)
     if isinstance(data, dict) and sampled and isinstance(data.get("data"), list):
         data = data["data"]
+    if csv_rows is not None:
+        sampled |= _csv_rows_sampled(csv_rows, pointer)
     basis = {"path": str(path), "sha256": digest, "pointer": pointer,
              "column": ref.get("column"), "transform": ref.get("transform", "none"),
              "sampled": sampled}

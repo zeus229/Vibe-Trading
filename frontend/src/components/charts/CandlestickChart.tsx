@@ -4,11 +4,12 @@ import { cn } from "@/lib/utils";
 import { ChevronDown } from "lucide-react";
 import type { PriceBar, TradeMarker, IndicatorPoint } from "@/lib/api";
 import { calcMA, calcBOLL, calcMACD, calcRSI, calcKDJ, calcEMA } from "@/lib/indicators";
-import { getChartTheme } from "@/lib/chart-theme";
+import { crosshairTooltip, getChartTheme } from "@/lib/chart-theme";
 import { abbreviateNum } from "@/lib/formatters";
-import { echarts, CHART_GROUP, connectCharts } from "@/lib/echarts";
+import { mountChart } from "@/lib/chart-lifecycle";
 import { escapeHtml } from "@/lib/escapeHtml";
 import { useThemeDark } from "@/lib/theme-store";
+import { formatBarTime, useBarTimeMode } from "@/lib/barTime";
 
 type Sub = "vol" | "macd" | "rsi" | "kdj";
 type Range = "1M" | "3M" | "6M" | "1Y" | "ALL";
@@ -36,12 +37,13 @@ interface Props {
 
 export function CandlestickChart({ data, markers, indicators, height = 500 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const chartRef = useRef<ReturnType<typeof echarts.init> | null>(null);
+  const chartRef = useRef<ReturnType<typeof mountChart>["chart"] | null>(null);
   const [sub, setSub] = useState<Sub>("vol");
   const [range, setRange] = useState<Range>("ALL");
   const [overlays, setOverlays] = useState<Set<Overlay>>(new Set(["ma5", "ma20"]));
   const [showMenu, setShowMenu] = useState(false);
   const dark = useThemeDark();
+  const timeMode = useBarTimeMode();
 
   const toggleOverlay = useCallback((id: Overlay) => {
     setOverlays(prev => {
@@ -88,24 +90,10 @@ export function CandlestickChart({ data, markers, indicators, height = 500 }: Pr
   // Init chart instance — only on mount/unmount and dark mode change
   useEffect(() => {
     if (!containerRef.current || data.length === 0) return;
-    const chart = echarts.init(containerRef.current);
-    chart.group = CHART_GROUP;
-    connectCharts();
-    chartRef.current = chart;
-
-    let resizeFrame: number | null = null;
-    const ro = new ResizeObserver(() => {
-      if (resizeFrame !== null) cancelAnimationFrame(resizeFrame);
-      resizeFrame = requestAnimationFrame(() => {
-        resizeFrame = null;
-        chart.resize();
-      });
-    });
-    ro.observe(containerRef.current);
+    const mounted = mountChart(containerRef.current, true);
+    chartRef.current = mounted.chart;
     return () => {
-      ro.disconnect();
-      if (resizeFrame !== null) cancelAnimationFrame(resizeFrame);
-      chart.dispose();
+      mounted.dispose();
       chartRef.current = null;
     };
   }, [data.length === 0, dark]); // only re-init when going empty↔non-empty or theme changes
@@ -117,6 +105,7 @@ export function CandlestickChart({ data, markers, indicators, height = 500 }: Pr
 
     const t = getChartTheme();
     const { dates, closes, opens, candle } = baseData;
+    const barLabel = (value: string) => formatBarTime(String(value), timeMode);
 
     // Overlay series
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -215,13 +204,11 @@ export function CandlestickChart({ data, markers, indicators, height = 500 }: Pr
     chart.setOption({
       backgroundColor: "transparent",
       tooltip: {
-        trigger: "axis", axisPointer: { type: "cross" },
-        backgroundColor: t.tooltipBg, borderColor: t.tooltipBorder,
-        textStyle: { color: t.tooltipText, fontSize: 11 },
+        ...crosshairTooltip(t),
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         formatter: (params: any) => {
           if (!Array.isArray(params) || !params.length) return "";
-          let html = `<b>${params[0].axisValue}</b>`;
+          let html = `<b>${escapeHtml(formatBarTime(String(params[0].axisValue), timeMode))}</b>`;
           for (const p of params) {
             if (p.seriesName === "K" && Array.isArray(p.value)) {
               const [open, close, low, high] = p.value;
@@ -249,8 +236,8 @@ export function CandlestickChart({ data, markers, indicators, height = 500 }: Pr
         { left: 8, right: 8, top: "66%", height: "22%", containLabel: true },
       ],
       xAxis: [
-        { type: "category", data: dates, gridIndex: 0, axisLine: { lineStyle: { color: t.axisColor } }, axisLabel: { color: t.textColor, fontSize: 10 }, boundaryGap: true },
-        { type: "category", data: dates, gridIndex: 1, axisLine: { lineStyle: { color: t.axisColor } }, axisLabel: { show: false }, boundaryGap: true },
+        { type: "category", data: dates, gridIndex: 0, axisLine: { lineStyle: { color: t.axisColor } }, axisLabel: { color: t.textColor, fontSize: 10, formatter: barLabel }, axisPointer: { label: { formatter: (p: { value: string }) => barLabel(p.value) } }, boundaryGap: true },
+        { type: "category", data: dates, gridIndex: 1, axisLine: { lineStyle: { color: t.axisColor } }, axisLabel: { show: false }, axisPointer: { label: { formatter: (p: { value: string }) => barLabel(p.value) } }, boundaryGap: true },
       ],
       yAxis: [
         { scale: true, gridIndex: 0, splitLine: { lineStyle: { color: t.gridColor } }, axisLabel: { color: t.textColor, fontSize: 10 } },
@@ -271,7 +258,7 @@ export function CandlestickChart({ data, markers, indicators, height = 500 }: Pr
         ...subSeries,
       ],
     }, true);
-  }, [data, markers, baseData, indicatorCache, extraIndicators, sub, range, overlays, dark]);
+  }, [data, markers, baseData, indicatorCache, extraIndicators, sub, range, overlays, dark, timeMode]);
 
   if (data.length === 0) {
     return <div className="text-muted-foreground text-sm p-4">{i18n.t("charts.noPriceData")}</div>;

@@ -15,6 +15,7 @@ import json
 import logging
 from typing import Any
 
+from src.tools.tool_errors import status_error
 from src.agent.tools import BaseTool
 
 logger = logging.getLogger(__name__)
@@ -40,7 +41,7 @@ _META_FIELDS_EXPOSED = (
 
 
 def _err(msg: str) -> str:
-    return json.dumps({"status": "error", "error": msg}, ensure_ascii=False)
+    return status_error(msg)
 
 
 def _ok(result: Any) -> str:
@@ -155,6 +156,7 @@ class AlphaZooTool(BaseTool):
         "action=get_alpha returns one alpha's metadata (no source body); "
         "action=health reports registry load status (loaded / failed / errors)."
     )
+    catalog_summary = "List and inspect bundled Alpha Zoo alphas (metadata only) or check registry health; to score them use alpha_bench."
     parameters = {
         "type": "object",
         "properties": {

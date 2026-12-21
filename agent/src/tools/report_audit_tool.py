@@ -26,6 +26,8 @@ import re
 from random import Random
 from typing import Any
 
+from src.utils.json_values import finite_float
+from src.utils.markdown_tables import split_pipe_row
 from src.agent.tools import BaseTool
 
 # ---------------------------------------------------------------------------
@@ -33,9 +35,9 @@ from src.agent.tools import BaseTool
 # ---------------------------------------------------------------------------
 
 _KV_LABEL_RE = re.compile(r"(?P<label>[一-龥A-Za-z][^|\n：:*]{1,30})[：:]\s*")
-_UNIT_PATTERN = r"亿[元美港]?元?|万亿|倍|%|[BMTxX](?![A-Za-z])"
+_UNIT_PATTERN = r"亿[元美港]?元?|万亿|倍|%|(?ai:million|billion)\b|[BMTxX](?![A-Za-z])"
 _NUMUNIT_RE = re.compile(
-    r"[~约]?\$?\s*(?:"
+    r"[~约]?(?:(?<!\w)(?P<usd_sign>[+\-−])?\s*(?P<currency>(?ai:USD))\s+)?\$?\s*(?:"
     r"(?P<open>[（(])\s*\$?\s*(?P<account_num>[+\-−]?[\d,，.]+)\s*"
     rf"(?P<inside_unit>{_UNIT_PATTERN})?\s*(?P<close>[）)])\s*"
     rf"(?P<outside_unit>{_UNIT_PATTERN})?"
@@ -61,7 +63,7 @@ def _clean_num(s: str) -> float | None:
         return None
 
 
-def _report_value(text: str, *, prose: bool = False) -> tuple[float, str, int] | None:
+def _report_value(text: str, *, prose: bool = False) -> tuple[float, str, str, int] | None:
     """Read a financial value without rescuing malformed accounting notation.
 
     Args:
@@ -69,16 +71,20 @@ def _report_value(text: str, *, prose: bool = False) -> tuple[float, str, int] |
         prose: Require a unit or currency for a parenthesized prose value.
 
     Returns:
-        Finite signed value, its unit and consumed end offset, or None.
+        Finite signed value, unit, currency and consumed end offset, or None.
     """
     match = _NUMUNIT_RE.match(text) if prose else _NUMUNIT_RE.search(text)
     if match is None:
         return None
     # A failed accounting match must not restart at the unsigned inner digits.
     prefix = text[: match.start()]
+    if re.search(r"\bN/A\b", prefix, re.IGNORECASE):
+        return None
     if prefix.count("(") > prefix.count(")") or prefix.count("（") > prefix.count("）"):
         return None
     suffix = text[match.end() :].lstrip()
+    if re.match(r"(?:[-–—~～]|to\b)\s*(?:USD\s*|\$)?[+−-]?\s*\d", suffix, re.I):
+        return None
     if suffix.startswith((")", "）")):
         return None
     if match.group("open"):
@@ -91,8 +97,12 @@ def _report_value(text: str, *, prose: bool = False) -> tuple[float, str, int] |
         if inside and outside:
             return None
         unit = inside or outside or ""
-        if prose and not unit and "$" not in match.group():
+        if match.group("usd_sign"):
             return None
+        if prose and not match.group("currency") and "$" not in match.group():
+            # A parenthesized year followed by ordinary text is not a loss.
+            if not unit or (outside and outside.lower() in {"million", "billion"}):
+                return None
         value = _clean_num(match.group("account_num"))
         if value is not None:
             # Parens mean negative regardless of an inner sign: "(-25)" is
@@ -100,7 +110,9 @@ def _report_value(text: str, *, prose: bool = False) -> tuple[float, str, int] |
             value = -abs(value)
     else:
         value = _clean_num(match.group("num"))
-        sign = match.group("currency_sign")
+        if match.group("usd_sign") and match.group("currency_sign"):
+            return None
+        sign = match.group("usd_sign") or match.group("currency_sign")
         if sign:
             if match.group("num").startswith(("+", "-", "−")):
                 return None
@@ -109,7 +121,10 @@ def _report_value(text: str, *, prose: bool = False) -> tuple[float, str, int] |
         unit = match.group("unit") or ""
     if value is None or not math.isfinite(value):
         return None
-    return value, unit, match.end()
+    if value == 0 and not prose and prefix.strip():
+        return None
+    unit = {"million": "M", "billion": "B"}.get(unit.lower(), unit)
+    return value, unit, "USD" if match.group("currency") else "", match.end()
 
 
 def _is_valid_label(label: str) -> bool:
@@ -136,17 +151,12 @@ def _split_md_table_row(line: str) -> list[str]:
     Filtering empties would shift later values onto earlier headers
     (``| Profit |  | 25M |`` must stay under Q2, not Q1).
     """
-    parts = line.strip().split("|")
-    if parts and parts[0] == "":
-        parts = parts[1:]
-    if parts and parts[-1] == "":
-        parts = parts[:-1]
-    return [c.strip().strip("*_~").strip() for c in parts]
+    return [cell.strip("*_~").strip() for cell in split_pipe_row(line)]
 
 
-def _parse_md_tables(lines: list[str]) -> list[tuple[str, str, float, str, int, str]]:
-    """Parse markdown tables into (row_label, col_header, value, unit, lineno, raw)."""
-    results: list[tuple[str, str, float, str, int, str]] = []
+def _parse_md_tables(lines: list[str]) -> list[tuple[str, str, float, str, str, int, str]]:
+    """Parse tables into (row label, column, value, unit, currency, line, raw)."""
+    results: list[tuple[str, str, float, str, str, int, str]] = []
     i = 0
     while i < len(lines):
         line = lines[i].strip()
@@ -175,10 +185,10 @@ def _parse_md_tables(lines: list[str]) -> list[tuple[str, str, float, str, int, 
                         )
                         parsed = _report_value(cell)
                         if parsed is not None:
-                            val, unit, _ = parsed
-                            if val != 0 and abs(val) < 1e15:
+                            val, unit, currency, _ = parsed
+                            if abs(val) < 1e15:
                                 results.append(
-                                    (row_label, col_header, val, unit, i + 1, dline)
+                                    (row_label, col_header, val, unit, currency, i + 1, dline)
                                 )
                     i += 1
                 continue
@@ -214,27 +224,27 @@ def extract_data_points(md_text: str) -> list[dict[str, Any]]:
     """Extract recognizable financial data points from a markdown report.
 
     Covers multi-column tables and ``label: value unit`` lines. De-duplicates
-    by (label, value, unit).
+    by label, value, unit and currency.
 
     Args:
         md_text: Full markdown text of the report.
 
     Returns:
-        List of point dicts: ``{id, label, reported_value, unit, raw_text,
-        line_number}``.
+        List of point dicts: ``{id, label, reported_value, unit, currency,
+        raw_text, line_number}``. Currency is included only when explicit.
     """
     points: list[dict[str, Any]] = []
-    seen: set[str] = set()
+    seen: set[tuple[str, float, str, str]] = set()
 
-    def _add(label: str, val: float | None, unit: str, lineno: int, raw: str) -> None:
+    def _add(label: str, val: float | None, unit: str, currency: str, lineno: int, raw: str) -> None:
         label = re.sub(r"[*_`]+", "", label).strip()
         if not _is_valid_label(label):
             return
-        if val is None or not math.isfinite(val) or val == 0 or abs(val) > 1e15:
+        if val is None or not math.isfinite(val) or abs(val) > 1e15:
             return
         if _QUARTER_RE.fullmatch(label.strip()):
             return
-        key = f"{label}|{round(val, 4)}|{unit}"
+        key = (label, val, unit, currency)
         if key in seen:
             return
         seen.add(key)
@@ -244,6 +254,7 @@ def extract_data_points(md_text: str) -> list[dict[str, Any]]:
                 "label": label,
                 "reported_value": val,
                 "unit": unit,
+                **({"currency": currency} if currency else {}),
                 "raw_text": raw[:120],
                 "line_number": lineno,
             }
@@ -253,7 +264,7 @@ def extract_data_points(md_text: str) -> list[dict[str, Any]]:
 
     # 1. Multi-column tables.
     _YOY_HEADERS = {"YOY", "YOY增速", "增速", "同比", "变化", "趋势", "说明", "备注"}
-    for row_label, col_header, val, unit, lineno, raw in _parse_md_tables(lines):
+    for row_label, col_header, val, unit, currency, lineno, raw in _parse_md_tables(lines):
         if not _is_valid_label(row_label):
             continue
         if col_header.upper() in _YOY_HEADERS:
@@ -263,7 +274,7 @@ def extract_data_points(md_text: str) -> list[dict[str, Any]]:
             if (col_header and col_header != row_label)
             else row_label
         )
-        _add(label, val, unit, lineno, raw)
+        _add(label, val, unit, currency, lineno, raw)
 
     # 2. ``label: value unit`` lines.
     for lineno, line in enumerate(lines, start=1):
@@ -277,9 +288,9 @@ def extract_data_points(md_text: str) -> list[dict[str, Any]]:
             cursor = m.end()
             parsed = _report_value(stripped[m.end() :], prose=True)
             if parsed is not None:
-                val, unit, consumed = parsed
+                val, unit, currency, consumed = parsed
                 cursor += consumed
-                _add(m.group("label"), val, unit, lineno, stripped)
+                _add(m.group("label"), val, unit, currency, lineno, stripped)
 
     return points
 
@@ -327,24 +338,6 @@ def _pct_diff_for_json(diff: float) -> float | None:
     return round(diff * 100, 2)
 
 
-def _finite_number(value: Any) -> float | None:
-    """Coerce a verification value to a finite float, or None when unusable.
-
-    Args:
-        value: Raw ``reported_value``/``fetched_value`` from a result item.
-
-    Returns:
-        The value as a finite float, or ``None`` when it is missing, not
-        numeric, or non-finite (NaN/Infinity) — i.e. cannot be verified.
-        A genuine reported ``0`` is a valid number and returns ``0.0``.
-    """
-    try:
-        number = float(value)
-    except (TypeError, ValueError, OverflowError):
-        return None
-    return number if math.isfinite(number) else None
-
-
 def render_verdict(results: list[dict[str, Any]], report_name: str = "") -> dict[str, Any]:
     """Render a PASS/FAIL verdict from per-point verification results.
 
@@ -382,7 +375,7 @@ def render_verdict(results: list[dict[str, Any]], report_name: str = "") -> dict
             continue  # not verified — skip, do not count (pinned design)
         # Coerce through _finite_number so a non-numeric fetched value (a
         # string, NaN, …) is treated as unusable evidence, not a crash.
-        fetched = _finite_number(raw_fetched)
+        fetched = finite_float(raw_fetched)
         if fetched is None:
             # Supplied but unusable is NOT "not verified" (which is silently
             # skipped): fail the point. Otherwise a junk fetch could be used
@@ -391,7 +384,7 @@ def render_verdict(results: list[dict[str, Any]], report_name: str = "") -> dict
             label = item.get("label", "?")
             fail_items.append({
                 "id": item.get("id"), "label": label,
-                "reported": _finite_number(item.get("reported_value")),
+                "reported": finite_float(item.get("reported_value")),
                 "unit": item.get("unit", ""),
                 "fetched": None, "source": item.get("fetched_source", "?"),
                 "fetched2": None, "source2": item.get("fetched_source2", ""),
@@ -413,13 +406,13 @@ def render_verdict(results: list[dict[str, Any]], report_name: str = "") -> dict
         # reported zero: fabricating 0.0 here would let `None` vs fetched 0 pass
         # the tolerance check and falsely certify the report.
         raw_reported = item.get("reported_value")
-        reported = _finite_number(raw_reported)
+        reported = finite_float(raw_reported)
         if reported is None:
             fail_items.append({
                 "id": item.get("id"), "label": label,
                 "reported": None, "unit": unit,
                 "fetched": fetched, "source": source,
-                "fetched2": _finite_number(item.get("fetched_value2")),
+                "fetched2": finite_float(item.get("fetched_value2")),
                 "source2": item.get("fetched_source2", ""),
                 "diff1_pct": None, "diff2_pct": None,
                 "reason": (
@@ -436,7 +429,7 @@ def render_verdict(results: list[dict[str, Any]], report_name: str = "") -> dict
 
         # A non-finite second source is ignored (single-source semantics)
         # instead of crashing the verdict; a garbage source verifies nothing.
-        fetched2 = _finite_number(item.get("fetched_value2"))
+        fetched2 = finite_float(item.get("fetched_value2"))
         source2 = item.get("fetched_source2", "")
         pass1 = diff1 <= _TOLERANCE
 
@@ -520,6 +513,10 @@ class ReportAuditTool(BaseTool):
         "at 1% tolerance and returns a PASS/FAIL gate (one failure fails the "
         "report). Workflow: read the report, extract here, verify each sample "
         "point against market-data/financial-statement tools, then verdict here."
+    )
+    catalog_summary = (
+        "Audit a research report's numbers by sampling data points and checking them against "
+        "fetched values for a PASS/FAIL gate."
     )
     parameters = {
         "type": "object",

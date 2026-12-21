@@ -21,12 +21,16 @@ from backtest.engines.taiwan_equity import (
     tw_can_execute,
     tw_is_etf,
     tw_price_limits,
-    tw_tick_size,
+    _tick_for,
 )
 from backtest.models import Position
 
 STOCK = "2330.TW"
 ETF = "0050.TW"
+
+
+def _tick(price: float, *, etf: bool = False) -> float:
+    return float(_tick_for(Decimal(str(price)), etf))
 
 
 def _engine(**overrides) -> TaiwanEquityEngine:
@@ -105,16 +109,16 @@ class TestTickSize:
         ],
     )
     def test_stock_tick_bands(self, price: float, tick: float) -> None:
-        assert tw_tick_size(price) == tick
+        assert _tick(price) == tick
 
     @pytest.mark.parametrize("price,tick", [(1.0, 0.01), (49.99, 0.01), (50, 0.05), (78.01, 0.05), (1500, 0.05)])
     def test_etf_tick_bands(self, price: float, tick: float) -> None:
-        assert tw_tick_size(price, etf=True) == tick
+        assert _tick(price, etf=True) == tick
 
     @pytest.mark.parametrize("price", [0.0, -3.0])
     def test_non_positive_price_takes_the_finest_tick(self, price: float) -> None:
-        assert tw_tick_size(price) == 0.01
-        assert tw_tick_size(price, etf=True) == 0.01
+        assert _tick(price) == 0.01
+        assert _tick(price, etf=True) == 0.01
 
 
 class TestEtfDetection:
@@ -151,7 +155,7 @@ class TestPriceLimits:
         assert tw_price_limits(ref, etf=False) != (limit_up, limit_down)
 
     def test_fixture_spans_every_stock_tick_band(self) -> None:
-        ref_ticks = {tw_tick_size(row[2]) for row in _TWSE_STOCK_ROWS}
+        ref_ticks = {_tick(row[2]) for row in _TWSE_STOCK_ROWS}
         assert ref_ticks == {0.01, 0.05, 0.1, 0.5, 1, 5}
         assert not any(tw_is_etf(row[1]) for row in _TWSE_STOCK_ROWS)
 
@@ -189,7 +193,7 @@ class TestPriceLimits:
                 upper, lower = tw_price_limits(ref, etf=etf)
                 assert lower <= ref <= upper
                 for bound in (upper, lower):
-                    tick = Decimal(str(tw_tick_size(bound, etf=etf)))
+                    tick = Decimal(str(_tick(bound, etf=etf)))
                     assert Decimal(str(bound)) % tick == 0, (ref, etf, bound)
 
     def test_a_band_narrower_than_the_tick_grid_raises_instead_of_inverting(self) -> None:
@@ -585,3 +589,12 @@ class TestRunBacktest:
 
         assert engine.fill_records, "the buy should go through once the stock leaves the limit"
         assert engine.fill_records[0].bar_idx > 1
+
+
+def test_composite_checks_taiwan_band_against_shared_panel():
+    from backtest.engines.composite import CompositeEngine
+
+    engine = CompositeEngine({"price_limit": 0.05, "slippage": 0.0}, [STOCK, "AAPL.US"])
+    _with_close_panel(engine, STOCK, [100.0, 100.0], bar_idx=1)
+    assert engine.can_execute(STOCK, 1, _bar(105.0)) is False
+    assert engine.can_execute(STOCK, 1, _bar(104.5)) is True

@@ -12,6 +12,8 @@ import yfinance as yf
 
 from backtest.loaders.base import (
     declared_currency_required,
+    is_intraday_interval,
+    label_intraday_bars,
     loader_cache_get,
     loader_cache_put,
     normalize_declared_quote_currency,
@@ -67,9 +69,9 @@ def _to_yfinance_symbol(code: str) -> str:
         # form returns empty data (live-verified), so map BRK.B.US -> BRK-B.
         return upper[:-3].replace(".", "-")
     if upper.endswith(".HK"):
-        digits = upper[:-3]
-        width = max(4, len(digits))
-        return f"{digits.zfill(width)}.HK"
+        from backtest.loaders.yahoo_client import map_symbol
+
+        return map_symbol(upper)
     # Crypto: BTC-USDT -> BTC-USD, ETH-USDT -> ETH-USD, etc.
     if upper.endswith("-USDT"):
         return upper[:-5] + "-USD"
@@ -193,26 +195,45 @@ def _extract_symbol_frame(frame: pd.DataFrame, symbol: str, total_symbols: int) 
     return pd.DataFrame()
 
 
-def _normalize_frame(frame: pd.DataFrame, requested_interval: str) -> pd.DataFrame:
+def _normalize_frame(
+    frame: pd.DataFrame,
+    requested_interval: str,
+    *,
+    code: str | None = None,
+    start_date: str | None = None,
+    end_date: str | None = None,
+) -> pd.DataFrame:
     """Normalize raw yfinance data into the backtest OHLCV schema.
 
     Args:
         frame: Raw or symbol-scoped yfinance dataframe.
         requested_interval: Original backtest interval.
+        code: Project symbol; required for intraday bars, whose exchange
+            clock it decides.
+        start_date: Optional inclusive window start for intraday clipping.
+        end_date: Optional inclusive window end for intraday clipping.
 
     Returns:
-        Normalized OHLCV dataframe indexed by ``trade_date``.
+        Normalized OHLCV dataframe indexed by ``trade_date``: exchange-zone
+        bar opens (tz-aware) for intraday intervals, naive exchange session
+        dates otherwise. ``attrs["timezone"]`` names that clock.
+
+    Raises:
+        ValueError: Intraday bars without a ``code``.
     """
     if frame.empty:
         return pd.DataFrame(columns=_OHLCV_COLUMNS)
 
+    from backtest.loaders.yahoo_loader import _hk_minutes, _hk_volume
+
+    check_volume = _hk_minutes(code, requested_interval)
     normalized = _flatten_columns(frame.copy(), "")
     normalized = normalized.rename(columns=_COLUMN_RENAMES)
 
     for column in _OHLCV_COLUMNS:
         if column not in normalized.columns:
             if column == "volume":
-                normalized[column] = 0.0
+                normalized[column] = float("nan") if check_volume else 0.0
             else:
                 return pd.DataFrame(columns=_OHLCV_COLUMNS)
 
@@ -220,15 +241,32 @@ def _normalize_frame(frame: pd.DataFrame, requested_interval: str) -> pd.DataFra
     normalized = normalized.apply(pd.to_numeric, errors="coerce")
 
     index = pd.DatetimeIndex(pd.to_datetime(normalized.index))
+    intraday = is_intraday_interval(requested_interval)
     source_timezone = str(index.tz) if index.tz is not None else None
-    if getattr(index, "tz", None) is not None:
+    if intraday and not code:
+        raise ValueError("intraday yfinance bars need the symbol whose exchange clock labels them")
+    if index.tz is not None and not intraday:
+        # A daily bar keeps its exchange session date.
         index = index.tz_localize(None)
     normalized.index = index
     normalized.index.name = "trade_date"
     normalized = normalized.sort_index()
-    normalized["volume"] = normalized["volume"].fillna(0.0)
+    if not check_volume:
+        normalized["volume"] = normalized["volume"].fillna(0.0)
     normalized = normalized.dropna(subset=["open", "high", "low", "close"])
     normalized = validate_ohlc(normalized)
+    if intraday:
+        # Exchange-local bar opens, the clock every intraday loader shares, so
+        # 4H bins below start at local midnight like Yahoo's.
+        normalized = label_intraday_bars(
+            normalized,
+            source="yfinance",
+            code=code,
+            interval=requested_interval,
+            start_date=start_date,
+            end_date=end_date,
+            declared_timezone=source_timezone,
+        )
 
     # ``requested_interval`` reaches here with whatever case the caller used
     # (``_INTERVAL_MAP`` accepts both ``4H`` and ``4h``). A case-sensitive
@@ -236,6 +274,7 @@ def _normalize_frame(frame: pd.DataFrame, requested_interval: str) -> pd.DataFra
     # ``_to_yfinance_interval`` but skip this resample, silently returning
     # native 1h bars mislabeled as 4H.
     if str(requested_interval).strip().upper() == "4H" and not normalized.empty:
+        attrs = dict(normalized.attrs)
         normalized = normalized.resample("4h").agg(
             {
                 "open": "first",
@@ -247,13 +286,13 @@ def _normalize_frame(frame: pd.DataFrame, requested_interval: str) -> pd.DataFra
         )
         normalized = normalized.dropna(subset=["open", "high", "low", "close"])
         normalized.index.name = "trade_date"
+        normalized.attrs = attrs
 
-    if source_timezone:
-        normalized.attrs["timezone"] = source_timezone
-    normalized.attrs["timestamp_basis"] = (
-        "bar_open" if requested_interval in {"1m", "5m", "15m", "30m", "1H", "1h", "4H", "4h"} else "session_date"
-    )
-    return normalized
+    if not intraday:
+        if source_timezone:
+            normalized.attrs["timezone"] = source_timezone
+        normalized.attrs["timestamp_basis"] = "session_date"
+    return _hk_volume(normalized) if check_volume else normalized
 
 
 @register
@@ -318,8 +357,19 @@ class DataLoader:
         for code in codes:
             symbol_groups[_to_yfinance_symbol(code)].append(code)
 
-        unique_symbols = list(symbol_groups.keys())
+        # yf.download replaces null volume with zero before returning its
+        # DataFrame. Use the shared raw Yahoo chart reader for HK minutes.
+        from backtest.loaders.yahoo_loader import DataLoader as YahooLoader, _hk_minutes
+
+        hk = [s for s in symbol_groups if _hk_minutes(s, requested_interval)]
+        unique_symbols = [s for s in symbol_groups if s not in hk]
         results: Dict[str, pd.DataFrame] = {}
+
+        if hk:
+            frames = YahooLoader().fetch(hk, start_date, end_date, interval=requested_interval)
+            for symbol, frame in frames.items():
+                for original_code in symbol_groups[symbol]:
+                    results[original_code] = frame.copy()
 
         # Serve cached symbols first so a fully-cached request skips the bulk
         # download entirely; only uncached symbols hit the network.
@@ -354,7 +404,13 @@ class DataLoader:
                 if symbol_frame.empty:
                     symbol_frame = _download_history(symbol, start_date, yf_end_date, yf_interval)
 
-                normalized = _normalize_frame(symbol_frame, requested_interval)
+                normalized = _normalize_frame(
+                    symbol_frame,
+                    requested_interval,
+                    code=symbol_groups[symbol][0],
+                    start_date=start_date,
+                    end_date=end_date,
+                )
                 if normalized.empty:
                     logger.warning("yfinance returned no usable data for %s", symbol)
                     continue

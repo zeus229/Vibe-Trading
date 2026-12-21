@@ -3,35 +3,31 @@
 import asyncio
 import html
 import imaplib
-from io import BytesIO
 import logging
 import mimetypes
 import re
 import shlex
 import smtplib
 from contextlib import suppress
-from dataclasses import dataclass
-from datetime import date
+from dataclasses import dataclass, replace
 from email import policy
 from email.header import decode_header, make_header
 from email.message import EmailMessage
 from email.parser import BytesParser
 from email.utils import parseaddr
 from fnmatch import fnmatch
+from io import BytesIO
 from pathlib import Path
 from typing import Any, Literal
 
-from src.channels.rich_text import render_email_html
-
-from pydantic import Field
+from pydantic import BaseModel, Field
 
 from src.channels import email_probe
-from src.channels.bus.events import OutboundMessage
-from src.channels.bus.queue import MessageBus
 from src.channels.base import BaseChannel
-from src.channels.utils import get_media_dir
-from pydantic import BaseModel
-from src.channels.utils import email_tls_context, safe_filename, send_imap_id
+from src.channels.bus.events import DeliveryReceipt, OutboundMessage
+from src.channels.bus.queue import MessageBus
+from src.channels.rich_text import render_email_html
+from src.channels.utils import email_tls_context, get_media_dir, safe_filename, send_imap_id
 
 logger = logging.getLogger(__name__)
 
@@ -123,20 +119,6 @@ class EmailChannel(BaseChannel):
     delivery_target_input_type = "email"
     supports_connection_test = True
     hot_reload_noop_keys = frozenset({"allow_from"})
-    _IMAP_MONTHS = (
-        "Jan",
-        "Feb",
-        "Mar",
-        "Apr",
-        "May",
-        "Jun",
-        "Jul",
-        "Aug",
-        "Sep",
-        "Oct",
-        "Nov",
-        "Dec",
-    )
     _IMAP_RECONNECT_MARKERS = (
         "disconnected for inactivity",
         "eof occurred in violation of protocol",
@@ -167,6 +149,8 @@ class EmailChannel(BaseChannel):
         self._last_message_id_by_chat: dict[str, str] = {}
         self._processed_uids: set[str] = set()  # Capped to prevent unbounded growth
         self._MAX_PROCESSED_UIDS = 100000
+        self._stop_polling = asyncio.Event()
+        self._poll_finished: asyncio.Event | None = None
 
     async def start(self) -> None:
         """Start polling IMAP for inbound emails."""
@@ -180,7 +164,19 @@ class EmailChannel(BaseChannel):
         if not self._validate_config():
             return
 
+        if self._poll_finished is not None:
+            return
+        self._poll_finished = asyncio.Event()
+        self._stop_polling.clear()
         self._running = True
+        try:
+            await self._poll()
+        finally:
+            self._running = False
+            self._poll_finished.set()
+            self._poll_finished = None
+
+    async def _poll(self) -> None:
         if not self.config.verify_dkim and not self.config.verify_spf:
             self.logger.warning(
                 "DKIM and SPF verification are both DISABLED. "
@@ -236,7 +232,7 @@ class EmailChannel(BaseChannel):
                 if should_apply_post_action and not self.config.post_action_ignore_skipped:
                     post_actions_uids.update(skipped_uids)
 
-                # stop() is flag-only: an in-flight to_thread fetch completes and
+                # An in-flight to_thread fetch completes and
                 # its already-fetched batch is still delivered above (dropping it
                 # would LOSE messages already marked seen during fetch), but the
                 # destructive delete/move post-actions of a stale config are
@@ -248,11 +244,16 @@ class EmailChannel(BaseChannel):
 
             if not self._running:
                 break
-            await asyncio.sleep(poll_seconds)
+            with suppress(TimeoutError):
+                await asyncio.wait_for(self._stop_polling.wait(), timeout=poll_seconds)
 
     async def stop(self) -> None:
-        """Stop polling loop."""
+        """Wake an idle poller and let any already-fetched batch finish."""
         self._running = False
+        self._stop_polling.set()
+        # A hot-reloaded adapter runs outside the manager's initial gather.
+        if self._poll_finished is not None:
+            await self._poll_finished.wait()
 
     async def test_connection(self) -> dict[str, Any]:
         """Validate the email credentials with a standalone IMAP + SMTP probe.
@@ -261,6 +262,32 @@ class EmailChannel(BaseChannel):
         that function for the full contract (codes, scrubbing, no sending).
         """
         return await email_probe.test_connection(self.config)
+
+    async def send_with_receipt(self, msg: OutboundMessage) -> DeliveryReceipt:
+        """Require an explicit single recipient and a completed SMTP call.
+
+        Args:
+            msg: Proactive message, including optional protected PDF settings.
+
+        Returns:
+            SMTP acceptance, never a claim that a person has read the mail.
+        """
+        from src.channels.delivery import DeliveryFailure, valid_address
+
+        if not valid_address("email", msg.chat_id) or msg.metadata.get("_progress"):
+            raise DeliveryFailure("invalid_target")
+        try:
+            return await super().send_with_receipt(replace(msg, metadata={**msg.metadata, "force_send": True}))
+        except smtplib.SMTPRecipientsRefused as exc:
+            # A notification has exactly one envelope recipient.
+            code = next(iter(exc.recipients.values()), (0, b""))[0]
+        except smtplib.SMTPResponseException as exc:
+            code = exc.smtp_code
+        if 400 <= code < 500:
+            raise DeliveryFailure("temporary")
+        if 500 <= code < 600:
+            raise DeliveryFailure("rejected")
+        raise DeliveryFailure("unknown")
 
     async def send(self, msg: OutboundMessage) -> None:
         """Send email via SMTP; explicit scheduled sends fail visibly if disabled."""
@@ -403,7 +430,7 @@ class EmailChannel(BaseChannel):
         try:
             await asyncio.to_thread(self._smtp_send, email_msg)
         except Exception:
-            self.logger.exception("Error sending to %s", to_addr)
+            self.logger.error("SMTP delivery failed")
             raise
 
     def _encrypt_pdf(self, pdf_data: bytes) -> bytes:
@@ -450,23 +477,41 @@ class EmailChannel(BaseChannel):
         return True
 
     def _smtp_send(self, msg: EmailMessage) -> None:
-        timeout = 30
-        if self.config.smtp_use_ssl:
-            with smtplib.SMTP_SSL(
-                self.config.smtp_host,
-                self.config.smtp_port,
-                timeout=timeout,
-                ssl_context=email_tls_context(self.config.verify_tls),
-            ) as smtp:
-                smtp.login(self.config.smtp_username, self.config.smtp_password)
-                smtp.send_message(msg)
-            return
+        from src.channels.delivery import DeliveryFailure
 
-        with smtplib.SMTP(self.config.smtp_host, self.config.smtp_port, timeout=timeout) as smtp:
-            if self.config.smtp_use_tls:
-                smtp.starttls(context=email_tls_context(self.config.verify_tls))
-            smtp.login(self.config.smtp_username, self.config.smtp_password)
-            smtp.send_message(msg)
+        config = self.config
+        smtp = None
+        submitting = False
+        try:
+            if config.smtp_use_ssl:
+                smtp = smtplib.SMTP_SSL(
+                    config.smtp_host, config.smtp_port, timeout=30,
+                    context=email_tls_context(config.verify_tls),
+                )
+            else:
+                smtp = smtplib.SMTP(config.smtp_host, config.smtp_port, timeout=30)
+                if config.smtp_use_tls:
+                    smtp.starttls(context=email_tls_context(config.verify_tls))
+            smtp.login(config.smtp_username, config.smtp_password)
+            submitting = True
+            refused = smtp.send_message(msg)
+            if refused:
+                raise smtplib.SMTPRecipientsRefused(refused)
+        except OSError as exc:
+            # SMTP exceptions are OSErrors too. Preserve explicit server
+            # replies for the 4xx/5xx classifier in send_with_receipt.
+            if isinstance(exc, smtplib.SMTPException) and not isinstance(exc, smtplib.SMTPServerDisconnected):
+                raise
+            # Once send_message starts, a disconnect may hide acceptance.
+            raise DeliveryFailure("unknown" if submitting else "unreachable") from None
+        finally:
+            # SMTP.__exit__ can replace a definitive DATA reply with a QUIT
+            # error. Closing the session must not change the delivery receipt.
+            if smtp is not None:
+                with suppress(OSError):
+                    smtp.quit()
+                with suppress(OSError):
+                    smtp.close()
 
     def _fetch_new_messages(self) -> tuple[list[dict[str, Any]], set[str]]:
         """Poll IMAP and return parsed unread messages plus skipped message UIDs."""
@@ -476,33 +521,6 @@ class EmailChannel(BaseChannel):
             dedupe=True,
             limit=0,
         )
-
-    def fetch_messages_between_dates(
-        self,
-        start_date: date,
-        end_date: date,
-        limit: int = 20,
-    ) -> list[dict[str, Any]]:
-        """
-        Fetch messages in [start_date, end_date) by IMAP date search.
-
-        This is used for historical summarization tasks (e.g. "yesterday").
-        """
-        if end_date <= start_date:
-            return []
-
-        messages, _ = self._fetch_messages(
-            search_criteria=(
-                "SINCE",
-                self._format_imap_date(start_date),
-                "BEFORE",
-                self._format_imap_date(end_date),
-            ),
-            mark_seen=False,
-            dedupe=False,
-            limit=max(1, int(limit)),
-        )
-        return messages
 
     def _fetch_messages(
         self,
@@ -882,12 +900,6 @@ class EmailChannel(BaseChannel):
     def _is_missing_mailbox_error(cls, exc: Exception) -> bool:
         message = str(exc).lower()
         return any(marker in message for marker in cls._IMAP_MISSING_MAILBOX_MARKERS)
-
-    @classmethod
-    def _format_imap_date(cls, value: date) -> str:
-        """Format date for IMAP search (always English month abbreviations)."""
-        month = cls._IMAP_MONTHS[value.month - 1]
-        return f"{value.day:02d}-{month}-{value.year}"
 
     @staticmethod
     def _extract_message_bytes(fetched: list[Any]) -> bytes | None:

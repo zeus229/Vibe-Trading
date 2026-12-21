@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+from src.utils.file_hash import file_sha256
 from src.tools.path_utils import FileRoots
 
-import hashlib
 import json
 import sqlite3
 import threading
@@ -34,7 +34,6 @@ from src.goal.policy import normalize_required_text, reject_live_execution_objec
 from src.tools.path_utils import safe_document_path, safe_run_id
 
 _DEFAULT_DB_PATH = get_runtime_root() / "sessions.db"
-_DB_PATH_ENV = "VIBE_TRADING_GOAL_DB_PATH"
 
 _CURRENT_STATUSES = {
     GoalStatus.ACTIVE,
@@ -553,6 +552,9 @@ class GoalStore:
     def delete_session_goals(self, session_id: str) -> int:
         """Delete all goal ledger rows for a session.
 
+        Both session deleters (the API and the SDK) call this, so it also marks
+        the research-project edges that point at the deleted goals as stale.
+
         Args:
             session_id: Session whose goal ledger should be removed.
 
@@ -566,6 +568,8 @@ class GoalStore:
                 (session_id,),
             ).fetchone()
             count = int(row[0]) if row else 0
+            goal_ids = [r[0] for r in self._conn.execute(
+                "SELECT goal_id FROM goals WHERE session_id = ?", (session_id,)).fetchall()]
             for table in (
                 "goal_audits",
                 "goal_evidence",
@@ -574,6 +578,9 @@ class GoalStore:
                 "goals",
             ):
                 self._conn.execute(f"DELETE FROM {table} WHERE session_id = ?", (session_id,))
+        from src.projects.goals import on_session_deleted
+
+        on_session_deleted(session_id, goal_ids)
         return count
 
     @_synchronized
@@ -767,6 +774,12 @@ class GoalStore:
         updated = self.get_goal(goal_id)
         if updated is None:
             raise RuntimeError("updated goal could not be reloaded")
+        if status is GoalStatus.COMPLETE:
+            from src.projects.goals import on_goal_completed
+
+            # A goal completed in a session attached to a research project
+            # leaves a note snapshot there (#2518).
+            on_goal_completed(self, updated)
         return updated
 
     @_synchronized
@@ -869,7 +882,7 @@ class GoalStore:
         if not expected_hash:
             return False
         try:
-            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            digest = file_sha256(path)
         except OSError:
             return False
         return digest == expected_hash.lower().removeprefix("sha256:")
@@ -1021,3 +1034,21 @@ class GoalStore:
             contradicts_claim_ids=list(_json_loads(row["contradicts_claim_ids_json"], [])),
             created_at=row["created_at"],
         )
+
+
+_shared_store: GoalStore | None = None
+_store_lock = threading.Lock()
+
+
+def get_goal_store() -> GoalStore:
+    """Open the finance ledger shared by CLI, MCP and REST on first use.
+
+    Returns:
+        The store for the currently configured database path.
+    """
+    global _shared_store
+    path = _default_db_path()
+    with _store_lock:
+        if _shared_store is None or _shared_store.db_path != path:
+            _shared_store = GoalStore(path)
+        return _shared_store

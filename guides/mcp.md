@@ -2,7 +2,7 @@
 
 ## 🔌 MCP Plugin
 
-Vibe-Trading exposes 86 MCP tools for any MCP-compatible client. Runs as a stdio subprocess — no server setup needed. Core research tools work with zero API keys for HK/US/crypto; trading connector tools use the selected connector profile, and `run_swarm` needs an LLM key.
+Vibe-Trading exposes 76 MCP tools for any MCP-compatible client. Runs as a stdio subprocess — no server setup needed. Core research tools work with zero API keys for HK/US/crypto; trading connector tools use the selected connector profile, and background Desk research starts with `run_desk` and requires an LLM key.
 
 **Environment variables:** the client spawns the server itself, so a shell `export` never reaches it — set them in the client's `env` block. Generated backtest code is sandboxed to the allowed run roots, so writing results into a workspace of your own needs `VIBE_TRADING_ALLOWED_RUN_ROOTS`:
 
@@ -49,7 +49,7 @@ For a first research-only smoke test, confirm tool discovery and run a market
 data or backtest request before selecting a trading connector profile. Core
 research tools can run without broker credentials; connector-backed `trading_*`
 tools should be used only after you intentionally select and check a connector
-profile. `run_swarm` requires an LLM key.
+profile. `run_desk` requires an LLM key. Use `desk_runs` to list runs, check progress, read reports and evidence, or cancel an active Desk.
 
 </details>
 
@@ -71,12 +71,25 @@ with `--host` / `--port`.
 
 </details>
 
-**MCP tools exposed (86):** `list_skills`, `load_skill`, `start_research_goal`, `get_research_goal`, `update_research_goal`, `add_goal_evidence`, `update_research_goal_status`, `backtest`, `factor_analysis`, `alpha_zoo`, `alpha_bench`, `analyze_options`, `analyze_options_payoff`, `compare_options_strategies`, `pattern_recognition`, `read_url`, `read_document`, `web_search`, `write_file`, `read_file`, `read_run_artifact`, `list_backtest_runs`, `list_strategies`, `query_strategies`, `get_strategy_evidence`, `refresh_strategy_evidence`, `adapt_strategy`, `trading_connections`, `trading_select_connection`, `trading_check`, `trading_account`, `trading_positions`, `trading_orders`, `trading_quote`, `trading_history`, `list_swarm_presets`, `run_swarm`, `get_market_data`, `get_fund_flow`, `get_dragon_tiger`, `get_northbound_flow`, `get_southbound_flow`, `get_margin_trading`, `get_block_trades`, `get_shareholder_count`, `get_lockup_expiry`, `get_sector_info`, `get_research_reports`, `get_stock_news`, `get_sec_filings`, `get_financial_statements`, `get_options_chain`, `history_data`, `get_stock_profile`, `screen_market`, `search_symbol`, `get_macro_series`, `iwencai_search`, `get_institutional_holdings`, `etf_holdings`, `prediction_market`, `research_papers`, `cancel_swarm`, `get_swarm_status`, `get_run_result`, `list_runs`, `reap_stale_runs`, `retry_run`, `analyze_trade_journal`, `extract_shadow_strategy`, `run_shadow_backtest`, `render_shadow_report`, `scan_shadow_signals`, `quantlib_call`, `cashflow_performance`, `orderbook_depth`, `sentiment`, `technical_indicators`, `get_fundamentals`, `get_fund_nav`, `get_cn_macro_series`, `get_cn_announcements`, `search_broker_reports`, `paper_trade_step`, `paper_trade_reconcile`, `research_lab`.
+**MCP tools exposed (76):** `list_skills`, `load_skill`, `start_research_goal`, `get_research_goal`, `update_research_goal`, `add_goal_evidence`, `update_research_goal_status`, `backtest`, `factor_analysis`, `alpha_zoo`, `alpha_bench`, `analyze_options`, `analyze_options_payoff`, `pattern_recognition`, `read_url`, `read_document`, `web_search`, `write_file`, `read_file`, `read_run_artifact`, `list_backtest_runs`, `project`, `project_write`, `trading_connections`, `trading_select_connection`, `trading_check`, `trading_account`, `trading_positions`, `trading_orders`, `trading_quote`, `trading_history`, `list_desk_presets`, `run_desk`, `desk_runs`, `get_market_data`, `get_fund_flow`, `get_dragon_tiger`, `get_northbound_flow`, `get_southbound_flow`, `get_margin_trading`, `get_block_trades`, `get_shareholder_count`, `get_lockup_expiry`, `get_sector_info`, `get_research_reports`, `get_stock_news`, `get_sec_filings`, `get_financial_statements`, `get_options_chain`, `history_data`, `get_stock_profile`, `screen_market`, `search_symbol`, `get_macro_series`, `iwencai_search`, `get_institutional_holdings`, `etf_holdings`, `prediction_market`, `research_papers`, `get_run_result`, `list_runs`, `reap_stale_runs`, `analyze_trade_journal`, `quantlib_call`, `cashflow_performance`, `orderbook_depth`, `sentiment`, `technical_indicators`, `get_fundamentals`, `get_fund_nav`, `get_cn_macro_series`, `get_cn_announcements`, `search_broker_reports`, `paper_account`, `paper_trade`, `research_lab`.
 
-`cancel_swarm(run_id)` requests cooperative cancellation from the process
-running the swarm. Poll `get_swarm_status` for the final run state.
+`desk_runs(action="cancel", run_id=run_id)` requests cooperative cancellation from the process
+running the Desk workflow. Poll `desk_runs(action="status", run_id=run_id)` for the final run state.
 
-`paper_trade_step` accepts optional caller order IDs and a `cancel_schedule` for single-day cn_a 5m orders-mode research. A cancellation stops future model fills as `pending_cancel` and settles at day end; it does not cancel broker orders or open an interactive session. See the [paper cancellation contract and timing](../agent/src/tools/paper_trade/README.md#caller-cancellation-pt-v14). Missing/null fields retain earlier result versions.
+`project` reads [research projects](research.md#research-projects): `search`
+over projects, ideas (evidence-gated unless `gated` is false) and notes, `get`,
+`compare` and `export` of note revisions, and `decay_check` for one idea.
+`project_write` exposes only `adapt` (a child strategy idea from a parent with
+fresh, sufficient regime evidence) and `refresh_evidence` (rebuild the
+disposable per-regime evidence cache from local runs; `evidence_scope` defaults
+to `all`). Both write only the research-project store; their entries are marked `source: mcp` and record no session. MCP has no save, link, attach or detach: create projects, ideas and
+notes from the Web UI, the CLI or a chat session.
+
+`paper_account` reads saved simulations, personal versions (`strategies`) and forward comparisons (`compare`). Use `paper_trade` to import a complete journal, run a historical review or backtest, or start independent tracking with `track`. See the [paper workflow](../agent/src/paper/README.md) for inputs and limits. `paper_trade` writes to the local simulation ledger. Use a stable `request_id` when retrying a creation or order. Settle explicitly after the daily bar is available.
+
+Use `paper_trade` with `action="create"` and `params.snapshot={cash, positions}` to open a separate account. Set `params.interval="5m"` for supported mainland stocks in a CNY account. For a one-off replay use `action="simulate"` with `params.simulation`. Audit the receipt using `action="reconcile"` with `params.account_state` and `params.result`.
+
+The simulation accepts optional caller order IDs and a `cancel_schedule` for single-day cn_a 5m orders-mode research. A cancellation stops future model fills as `pending_cancel` and settles at day end; it does not cancel broker orders or open an interactive session. See the [paper cancellation contract and timing](../agent/src/paper/README.md#caller-cancellation-pt-v14). Missing/null fields retain earlier result versions.
 
 `web_search` tries its existing Sogou and Bing China fallbacks when ddgs returns
 no results or fails. Set `VIBE_TRADING_SEARCH_BING_FALLBACK=0` to disable both.
@@ -92,9 +105,11 @@ other source returns results.
 
 `quantlib_call` option analytics use an absolute **price** tolerance for implied-volatility inversion. A finite result must reprice the quote within that tolerance; the underlying analytics function returns `NaN` for an unconverged or volatility-unidentifiable quote rather than an asserted volatility.
 
-### SWARM external MCP tools
+<a name="swarm-external-mcp-tools"></a>
 
-`run_swarm` workers can call operator-approved tools from external MCP servers. Configure the server-side allowlist in `VIBE_TRADING_SWARM_AGENT_CONFIG`, `~/.vibe-trading/swarm-agent.json`, or the fallback `~/.vibe-trading/agent.json`; then list remote tools in a swarm preset using the local MCP wrapper name, such as `mcp_internal_kb_search`. Caller-provided `variables` stay template data only and cannot inject MCP URLs, commands, environment variables, or allowlist overrides.
+### External MCP tools for Desk
+
+Call `run_desk` with the original research request and optional `preset_name` and `variables`. It immediately returns a run ID and a Desk link. Historical Desk DAG reports can still be read through their saved runs.
 
 <details>
 <summary><b>Install from ClawHub (one command)</b></summary>
@@ -114,7 +129,7 @@ Browse on ClawHub: [clawhub.ai/skills/vibe-trading](https://clawhub.ai/skills/vi
 <details>
 <summary><b>OpenSpace — self-evolving skills</b></summary>
 
-All 92 finance skills are published on [open-space.cloud](https://open-space.cloud) and evolve autonomously through OpenSpace's self-evolution engine.
+All 86 finance skills are published on [open-space.cloud](https://open-space.cloud) and evolve autonomously through OpenSpace's self-evolution engine.
 
 To use with OpenSpace, add both MCP servers to your agent config:
 
@@ -136,7 +151,7 @@ To use with OpenSpace, add both MCP servers to your agent config:
 }
 ```
 
-OpenSpace will auto-discover all 92 skills, enabling auto-fix, auto-improve, and community sharing. Search for Vibe-Trading skills via `search_skills("finance backtest")` in any OpenSpace-connected agent.
+OpenSpace will auto-discover all 86 skills, enabling auto-fix, auto-improve, and community sharing. Search for Vibe-Trading skills via `search_skills("finance backtest")` in any OpenSpace-connected agent.
 
 </details>
 
@@ -218,6 +233,7 @@ inside `auth`.
 | `toolTimeout` | number | `30` | Per-tool call timeout in seconds |
 | `initTimeout` | number | unset (`max(toolTimeout, 30)`) | MCP initialize / OAuth authorization timeout in seconds. Use this for slow browser authorization without widening ordinary tool calls. |
 | `enabledTools` | array | `["*"]` | Tool allowlist. Use `["*"]` to expose all tools from the server |
+| `readonlyTools` | array | `[]` | Tools you declare read-only (exact names, or `["*"]`) for a server that does not send `readOnlyHint`. A tool not declared read-only by its server or here is treated like a write: an identical call is not repeated in one turn, even after a transient error, and child agents do not get it. A tool named like an order action (`place_order`, `cancel_order`, …) stays an order tool. |
 
 Config file location: `~/.vibe-trading/agent.json` (JSON or YAML).
 
@@ -262,6 +278,6 @@ tool names unique. Rename the server in agent config if you want a different pre
 | Execution | serial only — MCP tools never enter the parallel readonly path |
 | Surfaces | tools only (resources and prompts excluded in v1) |
 | Hot reload | not supported — restart the process to pick up config changes |
-| Swarm path | MCP tools are not available inside Swarm worker registries in v1 |
+| Desk path | MCP tools from client-mode session configuration are unavailable in Desk worker registries in v1 |
 
 `research_lab` shares the Web and CLI experiment service: frozen-input execution-cost scenarios, training-only parameter selection with sealed OOS/holdout execution, factor-history audits and deterministic task replay. Use `catalog` first; see [Research Lab](research-lab.md).

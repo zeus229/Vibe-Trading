@@ -76,16 +76,24 @@ def test_exact_grid(interval, frequency, fault, monkeypatch):
     else:
         data, meta = fetch_chunk("601398.SH", "2021-11-15", "2021-11-15", interval)
         assert len(data) == 240 // frequency and meta["coverage"] == "calendar_daily_status_and_exact_intraday_grid"
+        # BaoStock stamps bar ends; stored rows are Shanghai bar opens with
+        # their offset, and the afternoon starts at 13:00, not 11:30.
+        last_open = (datetime(2021, 11, 15, 15) - timedelta(minutes=frequency)).strftime("%H:%M")
+        assert data[0]["time"] == "2021-11-15T09:30:00+08:00"
+        assert data[240 // frequency // 2]["time"] == "2021-11-15T13:00:00+08:00"
+        assert data[-1]["time"] == f"2021-11-15T{last_open}:00+08:00"
+        assert (meta["timezone"], meta["timestamp_basis"]) == ("Asia/Shanghai", "bar_open")
 
 
 def test_sdk_notices_do_not_redirect_other_threads_or_mcp_stdout(capsys):
     import threading
     from importlib import import_module
     sdk = import_module("baostock.login.loginout")
-    from src.data_gateway.history_source import _sdk_output
+    from backtest.loaders.baostock_loader import _baostock_socket_guard
 
     missing = not hasattr(sdk, "print")
-    with _sdk_output():
+    with _baostock_socket_guard(5) as acquired:
+        assert acquired
         sdk.print("login success!")
         thread = threading.Thread(target=lambda: print("protocol response"))
         thread.start()

@@ -29,6 +29,7 @@ from src.config.accessor import (
     get_env_value,
     reset_env_config,
 )
+from src.config.limits import MAX_WAIT_SECONDS
 from src.config.env_schema import (
     APIConfig,
     AgentTuningConfig,
@@ -171,19 +172,13 @@ class TestEnvConfigDefaults:
 
     def test_swarm_defaults(self) -> None:
         c = EnvConfig()
-        assert c.swarm.swarm_worker_timeout == 300
-        assert c.swarm.swarm_worker_max_iter == 50
         assert c.swarm.swarm_max_workers == 4
-        assert c.swarm.swarm_timeout == 1800
+        assert c.swarm.swarm_handoff_max_file_bytes == 64 * 1024 * 1024
         assert c.swarm.swarm_heartbeat_interval_s == 3.0
-        assert c.swarm.swarm_stream_retry_delay_s == 1.0
-        assert c.swarm.swarm_worker_retry_base_delay_s == 1.0
-        assert c.swarm.swarm_worker_retry_max_delay_s == 30.0
-        assert c.swarm.swarm_grounding_max_symbols == 8
 
     def test_agent_tuning_defaults(self) -> None:
         c = EnvConfig()
-        assert c.agent_tuning.token_threshold == 40000
+        assert not hasattr(c.agent_tuning, "token_threshold")
         assert c.agent_tuning.vibe_trading_agent_max_iterations == 50
         assert c.agent_tuning.vt_heartbeat_interval_s == 3.0
         assert c.agent_tuning.vt_reasoning_delta_min_interval_s == 1.0
@@ -193,7 +188,7 @@ class TestEnvConfigDefaults:
         assert c.agent_tuning.vibe_trading_sse_timeout == 90
         assert c.agent_tuning.content_filter_warning_threshold == 0.05
         assert c.agent_tuning.vibe_trading_enable_advisory is False
-        assert c.agent_tuning.vibe_trading_enable_scheduler is False
+        assert c.agent_tuning.vibe_trading_enable_scheduler is True
         assert c.agent_tuning.vibe_contextual_identity_constraints is True
         assert c.agent_tuning.vibe_trading_scheduler_max_consecutive_failures == 3
         assert c.agent_tuning.vibe_trading_scheduler_retry_base_delay_ms == 60_000
@@ -237,10 +232,10 @@ class TestEnvConfigTypeCoercion:
         c = EnvConfig()
         assert c.llm.timeout_seconds == 120
 
-    def test_invalid_token_threshold_falls_back_to_default(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_deprecated_token_threshold_is_ignored(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("TOKEN_THRESHOLD", "abc")
         c = EnvConfig()
-        assert c.agent_tuning.token_threshold == 40000
+        assert not hasattr(c.agent_tuning, "token_threshold")
 
     @pytest.mark.parametrize("value", ["not_a_number", "", "1.5", "NaN", "Infinity"])
     def test_invalid_optional_int_falls_back_to_default(self, monkeypatch: pytest.MonkeyPatch, value: str) -> None:
@@ -589,6 +584,14 @@ class TestGetEnvValue:
         monkeypatch.delenv("DYNAMIC_PROVIDER_API_KEY", raising=False)
         assert get_env_value("DYNAMIC_PROVIDER_API_KEY", "fallback") == "fallback"
 
+    def test_optional_default_preserves_missing_empty_and_fresh_values(self, monkeypatch) -> None:
+        monkeypatch.delenv("PROCESSOR_ARCHITECTURE", raising=False)
+        assert get_env_value("PROCESSOR_ARCHITECTURE", None) is None
+        monkeypatch.setenv("PROCESSOR_ARCHITECTURE", "")
+        assert get_env_value("PROCESSOR_ARCHITECTURE", None) == ""
+        monkeypatch.setenv("PROCESSOR_ARCHITECTURE", "ARM64")
+        assert get_env_value("PROCESSOR_ARCHITECTURE", None) == "ARM64"
+
 
 # ===================================================================
 # TestSubModelDirectConstruction
@@ -615,3 +618,31 @@ class TestSubModelDirectConstruction:
     def test_extra_fields_ignored(self) -> None:
         cfg = LLMConfig(unknown_field="ignored")
         assert not hasattr(cfg, "unknown_field")
+
+
+@pytest.mark.parametrize("raw", ["nan", "inf", "-inf", "1e400", "1e300", str(MAX_WAIT_SECONDS + 1)])
+def test_unusable_timeouts_use_finite_defaults(monkeypatch, raw):
+    from src.tools.backtest_tool import _backtest_timeout_seconds
+
+    for name in ("TOOL", "LLM", "RUN_STALL", "HOOK"):
+        monkeypatch.setenv(f"VIBE_TRADING_{name}_TIMEOUT_SECONDS", raw)
+    tuning = get_env_config().agent_tuning
+    assert tuning.vibe_trading_tool_timeout_seconds == _backtest_timeout_seconds() == 1800
+    assert tuning.vibe_trading_llm_timeout_seconds == 300
+    assert tuning.vibe_trading_run_stall_timeout_seconds == 1800
+    assert APIConfig().vibe_trading_hook_timeout_seconds == 10
+
+
+@pytest.mark.parametrize("seconds", [0, 0.25, MAX_WAIT_SECONDS])
+def test_representable_tool_waits_keep_their_semantics(monkeypatch, seconds):
+    from src.tools.backtest_tool import _backtest_timeout_seconds
+
+    monkeypatch.setenv("VIBE_TRADING_TOOL_TIMEOUT_SECONDS", str(seconds))
+    assert _backtest_timeout_seconds() == (seconds or None)
+
+
+def test_integer_timeout_overflow_uses_defaults(monkeypatch):
+    monkeypatch.setenv("TIMEOUT_SECONDS", str(MAX_WAIT_SECONDS + 1))
+    monkeypatch.setenv("VIBE_LIVE_AUTHORIZE_TIMEOUT_SECONDS", "9" * 400)
+    assert get_env_config().llm.timeout_seconds == 120
+    assert get_env_config().agent_tuning.vibe_live_authorize_timeout_s == 300

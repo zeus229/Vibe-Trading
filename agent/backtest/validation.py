@@ -24,6 +24,7 @@ from typing import Any, Dict, List
 import numpy as np
 import pandas as pd
 
+from backtest.loaders.base import bar_label
 from backtest.metrics import _DEGENERATE_DISPERSION_ATOL, effective_bars_per_year, period_returns
 from backtest.models import TradeRecord
 
@@ -328,8 +329,8 @@ def walk_forward_analysis(
         windows.append(
             {
                 "window": i + 1,
-                "start": str(win_start.date()) if hasattr(win_start, "date") else str(win_start),
-                "end": str(win_end.date()) if hasattr(win_end, "date") else str(win_end),
+                "start": bar_label(win_start) if getattr(win_start, "tzinfo", None) is not None else str(win_start.date()) if hasattr(win_start, "date") else str(win_start),
+                "end": bar_label(win_end) if getattr(win_end, "tzinfo", None) is not None else str(win_end.date()) if hasattr(win_end, "date") else str(win_end),
                 "return": round(ret, 6),
                 "sharpe": round(sharpe, 4),
                 "max_dd": round(max_dd, 6),
@@ -542,16 +543,19 @@ def _json_safe(value: Any) -> Any:
     return value
 
 
-def write_validation_json(path: Path, results: Dict[str, Any]) -> Dict[str, Any]:
-    """Write validation results to ``path`` as strict, RFC-8259 JSON.
+def write_report_json(path: Path, results: Dict[str, Any]) -> Dict[str, Any]:
+    """Write strict JSON for validation, rebalance and risk reports.
 
-    A validation metric can be non-finite (e.g. a Sharpe computed from a path
-    whose equity touches zero), and ``json.dumps`` emits bare ``NaN`` /
-    ``Infinity`` tokens for those by default (``allow_nan=True``) — tokens that
-    strict parsers reject. Sanitize with :func:`_json_safe` (non-finite → null)
-    and serialize with ``allow_nan=False`` so every writer of
-    ``artifacts/validation.json`` produces the same valid JSON. Returns the
-    sanitized payload that was written.
+    Args:
+        path: Destination file. Missing parent directories are created.
+        results: Report values, including NumPy arrays and scalars.
+
+    Returns:
+        The written payload with non-finite numbers converted to null.
+
+    Raises:
+        OSError: If the report cannot be written.
+        TypeError: If the report contains unsupported objects.
     """
     safe_results = _json_safe(results)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -592,13 +596,10 @@ def _saved_bars_per_year(config: Dict[str, Any], equity: pd.Series, run_dir: Pat
     codes = [code for code in config.get("codes") or [] if isinstance(code, str) and code]
     if not codes:
         return 252
-    from backtest.runner import _annualisation_bars, _detect_market, _detect_primary_source
+    from backtest.runner import _annualisation_bars
 
-    if len({_detect_market(code) for code in codes}) > 1:
-        return None
-    source = _detect_primary_source(codes, config.get("source", "tushare"))
     return _annualisation_bars(
-        config.get("interval", "1D"), source, {"equity": equity.to_frame()}, ["equity"]
+        config.get("interval", "1D"), {codes[0]: equity.to_frame()}, codes
     )
 
 
@@ -637,7 +638,7 @@ def main(run_dir: Path) -> Dict[str, Any]:
     )
 
     out = run_dir / "artifacts" / "validation.json"
-    safe_results = write_validation_json(out, results)
+    safe_results = write_report_json(out, results)
 
     print(json.dumps(safe_results, indent=2, allow_nan=False))
     return safe_results

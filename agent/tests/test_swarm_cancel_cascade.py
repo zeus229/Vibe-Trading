@@ -2,29 +2,24 @@
 
 from __future__ import annotations
 
-from src.product.tool_policy import ToolPolicy
-from src.config.accessor import get_env_config
 
 
 import json
 import threading
-import time
 from datetime import datetime, timezone
 
 import pytest
 
-import src.swarm.runtime as rt
-import src.swarm.store as store_mod
-import src.tools.swarm_tool as swarm_tool
-from src.swarm.models import (
+import src.run_store.runtime as rt
+from src.run_store.models import (
     RunStatus,
     SwarmAgentSpec,
     SwarmRun,
     SwarmTask,
-    WorkerResult,
 )
-from src.tools.swarm_tool import SwarmTool
-
+from src.tools import build_registry
+from src.product.tool_policy import ToolPolicy
+from src.config.accessor import get_env_config
 
 
 def _indexed_run_ids(rt, session_id: str) -> list[str]:
@@ -65,111 +60,30 @@ def _clean_index():
 
 
 # ---------------------------------------------------------------------------
-# 1. SwarmTool honours the session cancel flag
+# 1. Classic index lifetime and independent Desk launch
 # ---------------------------------------------------------------------------
 
 
-def test_execute_returns_cancelled_without_waiting_for_the_poll(tmp_path, monkeypatch):
-    """A cancelled session must end the tool call, not the 5s poll interval."""
-    monkeypatch.setattr(store_mod, "swarm_runs_root", lambda: tmp_path)
-    monkeypatch.setattr(swarm_tool, "_POLL_INTERVAL_SECONDS", 0.01)
-    monkeypatch.setattr(swarm_tool, "_CANCEL_SETTLE_SECONDS", 1.0)
+def test_desk_launch_does_not_bind_the_conversation_cancel_flag(monkeypatch):
+    seen = []
 
-    run = _running_run()
-    store = store_mod.SwarmStore(base_dir=tmp_path)
-    store.create_run(run)
+    def start(playbook, *, as_of, budget, origin_session, identity_snapshot):
+        assert identity_snapshot is None
+        seen.append((playbook.definition_id, origin_session))
+        return "desk-independent"
 
-    cancel_calls: list[str] = []
-
-    def fake_start_run(self, preset_name, variables, **kwargs):
-        return run
-
-    def fake_cancel_run(self, run_id):
-        cancel_calls.append(run_id)
-        # Mimic a worker honouring the flag at the end of its current step.
-        cancelled = store.load_run(run_id)
-        assert cancelled is not None
-        cancelled.status = RunStatus.cancelled
-        store.update_run(cancelled)
-        return True
-
-    monkeypatch.setattr(rt.SwarmRuntime, "start_run", fake_start_run)
-    monkeypatch.setattr(rt.SwarmRuntime, "cancel_run", fake_cancel_run)
-    monkeypatch.setattr(swarm_tool, "_resolve_preset", lambda prompt, name: ("demo", None))
-    monkeypatch.setattr(swarm_tool, "_build_variables", lambda preset, prompt: ({}, None))
-
+    monkeypatch.setattr("src.desk.lead.start_desk_run", start)
     stop = threading.Event()
-    tool = SwarmTool(policy=ToolPolicy.from_config(get_env_config()), session_id="sess-1", cancel_event=stop)
-
-    def cancel_soon():
-        time.sleep(0.05)
-        stop.set()
-
-    threading.Thread(target=cancel_soon, daemon=True).start()
-
-    started = time.monotonic()
-    payload = json.loads(tool.execute(prompt="analyse NVDA"))
-    elapsed = time.monotonic() - started
-
-    assert payload["status"] == "cancelled", payload
-    assert payload["cancelled_by_user"] is True
-    assert payload["run_id"] == "r-cancel"
-    assert cancel_calls == ["r-cancel"]
-    # Budget is 300s+ and the poll interval is 5s in production; anything close
-    # to that means the flag was not being watched.
-    assert elapsed < 1.0, f"cancel took {elapsed:.2f}s"
-    # A cancelled run is terminal, so it must not linger in the index.
+    stop.set()
+    registry = build_registry(policy=ToolPolicy.from_config(get_env_config()), session_id="sess-1", cancel_event=stop)
+    payload = json.loads(registry.get("run_desk").execute(
+        prompt="Review NVDA.US with the investment committee",
+        variables={"target": "NVDA.US", "market": "US"},
+    ))
+    assert payload["status"] == "pending"
+    assert payload["run_id"] == "desk-independent"
+    assert seen == [("builtin/investment_committee", "sess-1")]
     assert _indexed_run_ids(rt, "sess-1") == []
-
-
-@pytest.mark.parametrize("finish_before_wait", [False, True])
-def test_run_stays_indexed_only_while_running(tmp_path, monkeypatch, finish_before_wait):
-    monkeypatch.setattr(store_mod, "swarm_runs_root", lambda: tmp_path)
-    monkeypatch.setattr("src.config.load_swarm_agent_config", lambda: None)
-    monkeypatch.setattr(rt, "_ensure_dotenv", lambda: None)
-    monkeypatch.setattr(rt.SwarmRuntime, "_prefetch_grounding_data", lambda *_: None)
-    monkeypatch.setattr(swarm_tool, "_resolve_preset", lambda prompt, name: ("demo", None))
-    monkeypatch.setattr(swarm_tool, "_build_variables", lambda preset, prompt: ({}, None))
-
-    run = _running_run("r-timeout")
-    monkeypatch.setattr(rt, "build_run_from_preset", lambda *_, **__: run)
-    layer_started = threading.Event()
-    finish_layer = threading.Event()
-    threads = []
-
-    def execute_layer(self, **kwargs):
-        threads.append(threading.current_thread())
-        layer_started.set()
-        assert finish_layer.wait(timeout=10)
-        return {"t1": WorkerResult(status="completed", summary="Done")}
-
-    def wait_budget():
-        assert layer_started.wait(timeout=5)
-        if finish_before_wait:
-            finish_layer.set()
-            threads[0].join(timeout=5)
-            assert not threads[0].is_alive()
-        return 0
-
-    monkeypatch.setattr(rt.SwarmRuntime, "_execute_layer", execute_layer)
-    monkeypatch.setattr(swarm_tool, "_max_wait_seconds", wait_budget)
-
-    tool = SwarmTool(policy=ToolPolicy.from_config(get_env_config()), session_id="sess-2", cancel_event=threading.Event())
-    try:
-        payload = json.loads(tool.execute(prompt="test local run"))
-        assert payload["status"] == ("completed" if finish_before_wait else "running")
-        assert payload["wait_budget_exhausted"] is True
-        assert _indexed_run_ids(rt, "sess-2") == ([] if finish_before_wait else [run.id])
-    finally:
-        finish_layer.set()
-        for thread in threads:
-            thread.join(timeout=5)
-
-    assert not threads[0].is_alive()
-    saved_run = store_mod.SwarmStore(base_dir=tmp_path).load_run(run.id)
-    assert saved_run is not None
-    assert saved_run.status == RunStatus.completed
-    assert _indexed_run_ids(rt, "sess-2") == []
 
 
 # ---------------------------------------------------------------------------
@@ -178,7 +92,7 @@ def test_run_stays_indexed_only_while_running(tmp_path, monkeypatch, finish_befo
 
 
 def test_cancel_indexed_run_reaches_a_foreign_runtime_run():
-    """The HTTP endpoint holds a different SwarmRuntime; the index bridges it."""
+    """The HTTP endpoint can cancel a run through the shared index."""
     rt.register_active_run("r1", "sess-a", lambda: True)
 
     assert rt.cancel_indexed_run("r1") is True

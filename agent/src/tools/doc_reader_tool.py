@@ -15,6 +15,7 @@ truncated, text. PDF/Excel add format-specific metadata (pages, sheets, ...).
 
 from __future__ import annotations
 
+from src.tools.tool_errors import status_error
 from src.tools.path_utils import FileRoots
 
 import json
@@ -54,6 +55,10 @@ _cached_ocr_engine = None
 _cached_ocr_checked = False
 
 
+def _err(msg: str) -> str:
+    return status_error(msg)
+
+
 def _get_ocr():
     """Return the configured OCR engine (cached), or None."""
     global _cached_ocr_engine, _cached_ocr_checked
@@ -76,9 +81,6 @@ def _ocr_image_array(img) -> str:
 
 
 # ---------------- shared helpers ----------------
-
-def _err(msg: str) -> str:
-    return json.dumps({"status": "error", "error": msg}, ensure_ascii=False)
 
 
 def _truncate(text: str) -> tuple[str, bool]:
@@ -491,12 +493,14 @@ class DocReaderTool(FileBoundTool, BaseTool):
     """Universal document reader — PDF/Word/Excel/PowerPoint/images/text."""
 
     name = "read_document"
+    background_safe = True
     description = (
         "Read a document of any common format: PDF, Word (.docx), Excel "
         "(.xlsx/.xls), PowerPoint (.pptx), images (OCR), or plain text "
         "(txt/md/json/yaml/csv/html/code files). Returns extracted text in "
         "a unified JSON envelope. For PDFs, accepts an optional `pages` range."
     )
+    catalog_summary = "Extract text from a PDF, Word, Excel, PowerPoint, image (OCR) or plain-text file as a JSON envelope."
     parameters = {
         "type": "object",
         "properties": {

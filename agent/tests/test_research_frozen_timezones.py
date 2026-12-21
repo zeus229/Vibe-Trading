@@ -130,7 +130,26 @@ def test_calendar_reader_legacy_and_metadata_validation():
     assert fixed.index[1].nanosecond == 789
 
 
-@pytest.mark.parametrize("zones", [(None, None), ("America/New_York", "America/New_York"), ("America/New_York", "Asia/Hong_Kong"), (None, "America/New_York")])
+def test_engine_refuses_bars_with_and_without_a_clock(tmp_path):
+    """A naive intraday frame beside an exchange-labelled one has no common clock."""
+    config = {"codes": ["AAPL.US", "MSFT.US"], "source": "local", "interval": "1h", "start_date": "2026-03-07", "end_date": "2026-03-10", "initial_cash": 10000}
+    frames = {
+        code: pd.DataFrame(
+            {"open": 100., "high": 101., "low": 99., "close": 100., "volume": 10000.},
+            index=pd.date_range("2026-03-08 01:00", periods=5, freq="h", tz=zone),
+        )
+        for code, zone in zip(config["codes"], (None, "America/New_York"))
+    }
+
+    class Zero:
+        def generate(self, data_map):
+            return {code: frame["close"] * 0 for code, frame in data_map.items()}
+
+    with pytest.raises(ValueError, match="with and without a timezone"):
+        GlobalEquityEngine(config).run_backtest(config, _AutoLoader(frames, name="local"), Zero(), tmp_path)
+
+
+@pytest.mark.parametrize("zones", [(None, None), ("America/New_York", "America/New_York"), ("America/New_York", "Asia/Hong_Kong")])
 def test_freeze_evaluation_calendar_matches_engine_union(tmp_path, zones):
     root = tmp_path / "baseline"
     (root / "code").mkdir(parents=True)
@@ -178,7 +197,9 @@ def test_fixed_offset_engine_freeze_replay(tmp_path, monkeypatch, kind):
     (root / "code").mkdir(parents=True)
     source = ("import pandas as pd\nclass SignalEngine:\n    def generate(self, data_map):\n"
               "        frame = data_map['AAPL.US']\n"
-              "        assert list(frame.index.hour) == [9, 9, 9, 9, 9]\n"
+              "        assert list(frame.index.strftime('%H:%M%z')) == [\n"
+              "            '09:30+0530', '09:35+0530', '09:40+0530', '09:45+0530', '09:50+0530'\n"
+              "        ][:len(frame)]\n"
               "        return {'AAPL.US': pd.Series(1.0, index=frame.index)}\n")
     (root / "code/signal_engine.py").write_text(source)
     config = {"codes": ["AAPL.US"], "source": "local", "interval": "5m", "start_date": "2026-01-05", "end_date": "2026-01-05", "initial_cash": 10000}
@@ -254,7 +275,9 @@ def test_equal_offsets_with_distinct_zone_objects_replay_engine_calendar(tmp_pat
     exec(source, namespace)
     GlobalEquityEngine(config).run_backtest(config, _AutoLoader(frames, name="local"), namespace["SignalEngine"](), root)
     original = read_calendar_csv((root / "artifacts/equity.csv").read_bytes())
-    assert original.index.tz is None
+    # Two zone objects that do not compare equal share no wall clock: the
+    # union is the instants on UTC, written with their offset.
+    assert str(original.index.tz) == "UTC"
     _, manifest, calendar, _ = freeze_run(root, tmp_path / "study", use_evaluation_calendar=True)
     assert calendar.equals(original.index)
     replay = trial(tmp_path / "study", "replay", config, manifest)
@@ -299,10 +322,11 @@ def test_options_replay_preserves_local_calendar_and_trades(tmp_path, monkeypatc
         if frame.index[0].hour != 0:
             return []
         leg = {{"type": "call", "strike": 100, "expiry": {expiry!r}, "qty": 1}}
-        return [
-            {{"date": str(frame.index[0].date()), "action": "open", "legs": [leg]}},
-            {{"date": str(frame.index[-2].date()), "action": "close", "legs": [leg]}},
-        ]
+        # Decide on the first and fifth sessions without reading the end of the run.
+        if len(frame) not in (1, 5):
+            return []
+        action = "open" if len(frame) == 1 else "close"
+        return [{{"date": str(frame.index[-1].date()), "action": action, "legs": [leg]}}]
 '''
     (root / "code/signal_engine.py").write_text(source)
     config = {
@@ -325,7 +349,8 @@ def test_options_replay_preserves_local_calendar_and_trades(tmp_path, monkeypatc
     measured = trial(tmp_path / "study", "replay", config, manifest)
     replay = Path(measured["run_dir"])
     original_trades = pd.read_csv(root / "artifacts/trades.csv")
-    assert len(original_trades) == 2
+    assert original_trades["side"].tolist() == ["buy", "close"]
+    assert original_trades["timestamp"].tolist() == [str(dates[i].date()) for i in (1, 5)]
     for name in ("trades.csv", "equity.csv", "greeks.csv"):
         pd.testing.assert_frame_equal(
             pd.read_csv(root / "artifacts" / name), pd.read_csv(replay / "artifacts" / name),

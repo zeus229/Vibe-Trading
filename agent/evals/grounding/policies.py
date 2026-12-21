@@ -67,11 +67,9 @@ _SOURCE_ALIASES = {
     "ccxt": ("ccxt",),
     "eastmoney": ("eastmoney", "东方财富", "东财"),
     "futu": ("futu", "富途"),
-    "mootdx": ("mootdx", "通达信"),
     "okx": ("okx", "欧易"),
     "pykrx": ("pykrx", "krx"),
     "sina": ("sina", "新浪"),
-    "stooq": ("stooq",),
     "tencent": ("tencent", "腾讯"),
     "tushare": ("tushare",),
     "yahoo": ("yahoo", "雅虎"),
@@ -2712,8 +2710,3 @@ def _records_at(
         for part in relative.split("/")
     ]
     return [record for group in groups for record in group] if all(groups) else []
-
-
-_NO_DECLARATION = Declaration(
-    index=0, value_text="", value=0.0, percent=False, role="observed", note="", ref=""
-)

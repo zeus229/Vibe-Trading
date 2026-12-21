@@ -10,7 +10,7 @@ from __future__ import annotations
 from src.agent.tools import ToolRegistry
 from src.config.schema import AgentConfig
 from src.product.tool_policy import ToolPolicy
-from src.config.accessor import get_env_config
+from src.config.accessor import get_env_config, reset_env_config
 
 
 import asyncio
@@ -469,7 +469,7 @@ def _patch_agent(monkeypatch) -> None:
     monkeypatch.setattr("src.tools.build_registry", lambda **kwargs: ToolRegistry(policy=ToolPolicy.from_config(get_env_config())))
     llm = SimpleNamespace(aclose=AsyncMock())
     monkeypatch.setattr("src.providers.chat.ChatLLM", lambda **kwargs: llm)
-    monkeypatch.setattr("src.memory.persistent.PersistentMemory", lambda: object())
+    monkeypatch.setattr("src.memory.store.MemoryStore", lambda *a, **k: None)
     monkeypatch.setattr("src.agent.runtime.AgentRuntime", _ScriptedLoop)
     monkeypatch.setattr("src.config.loader.load_runtime_agent_config", lambda overrides=None: AgentConfig())
     monkeypatch.setattr("src.config.loader.sanitize_session_overrides", lambda overrides: dict(overrides))
@@ -599,10 +599,8 @@ def test_thread_endpoint_pages_display_items_by_seq(tmp_path: Path, monkeypatch)
 
 @pytest.fixture
 def api_key(monkeypatch: pytest.MonkeyPatch):
-    from src.config.accessor import reset_env_config
 
     monkeypatch.setenv("API_AUTH_KEY", "secret")
-    monkeypatch.setattr(api_server, "_API_KEY", "secret")
     reset_env_config()
     yield
     reset_env_config()

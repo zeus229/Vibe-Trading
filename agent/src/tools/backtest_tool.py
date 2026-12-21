@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from src.tools.tool_errors import status_error
 from src.tools.path_utils import FileRoots
 
-import csv
+from hashlib import sha256
 import json
 import subprocess
 from pathlib import Path
@@ -17,9 +18,10 @@ from src.config.accessor import get_env_config
 from src.config.limits import TOOL_RESULT_LIMIT
 from src.core.runner import Runner
 from src.core.state import RunStateStore
-from src.strategy_store.models import BENCH_TYPES
+from src.projects.sdm_models import BENCH_TYPES
 from src.tools.backtest_summary import collect_ohlcv_paths, try_build_backtest_summary
 from src.tools.path_utils import safe_run_dir
+from src.tools.redaction import redact_text
 
 
 def _backtest_timeout_seconds() -> float | None:
@@ -50,12 +52,12 @@ def _persist_timeout_output(run_path: Path, exc: subprocess.TimeoutExpired) -> d
     """Persist partial subprocess output after a timeout.
 
     ``subprocess.run`` exposes captured output on ``TimeoutExpired`` when pipes
-    are used.  Preserve it before returning so a timed-out run remains
+    are used. Preserve the redacted output so a timed-out run remains
     diagnosable instead of appearing to have produced nothing.
     """
     output = {
-        "stdout": _timeout_output(getattr(exc, "stdout", None)),
-        "stderr": _timeout_output(getattr(exc, "stderr", None)),
+        "stdout": redact_text(_timeout_output(exc.stdout)),
+        "stderr": redact_text(_timeout_output(exc.stderr)),
     }
     log_dir = run_path / "logs"
     log_dir.mkdir(parents=True, exist_ok=True)
@@ -74,44 +76,64 @@ _BENCH_METRIC_COLUMNS = ("sharpe", "annual_return", "max_drawdown", "calmar")
 _DEFAULT_BENCH_TYPE = "manual"
 
 
-def _read_bench_metrics(run_path: Path) -> dict[str, float] | None:
-    """Read the strategy metrics a bench row records from ``metrics.csv``.
+def _bench_inputs(run_path):
+    """Pin the files the engine is about to use for a declared idea."""
+    from src.research_lab.provenance import _file
 
-    Args:
-        run_path: Run directory containing ``artifacts/metrics.csv``.
+    return {name: sha256(_file(run_path, name).read_bytes()).hexdigest()
+            for name in ("config.json", "code/signal_engine.py")}
 
-    Returns:
-        Finite bench metric values keyed by column name, or ``None`` when the
-        file is missing or has no data row. NaN and infinities are dropped
-        because decay monitoring treats them as missing observations.
-    """
-    from src.strategy_discovery.run_artifacts import parse_finite_float
 
-    metrics_path = run_path / "artifacts" / "metrics.csv"
-    if not metrics_path.is_file():
+def _bench_report(run_path, config, inputs, data):
+    """Check the exact bytes used for the measurement against the completed report."""
+    from src.projects.lifecycle import _document
+    from src.research_lab.provenance import check_artifacts
+
+    card, digest = _document(run_path, "run_card.json")
+    check_artifacts(run_path, card)
+    hashes = {item["path"]: item["sha256"] for item in card.get("artifacts", [])}
+    expected = {**inputs, "artifacts/metrics.csv": sha256(data).hexdigest()}
+    if (any(hashes.get(k) != v for k, v in expected.items())
+            or _document(run_path, "config.json")[0] != config):
+        raise ValueError("Report inputs or metrics changed. Rerun in a new directory.")
+    return digest
+
+
+def _bench_launch(config):
+    """Read the declared idea before the subprocess, without blocking unrelated runs."""
+    idea_id = str(config.get("idea_id") or "").strip()
+    artifact_id = str(config.get("artifact_id") or "").strip()
+    if not idea_id and not artifact_id:
         return None
-    with metrics_path.open(encoding="utf-8-sig", newline="") as handle:
-        row = next(csv.DictReader(handle), None)
-    if not row:
+    try:
+        from src.projects.ids import kind_of
+        from src.projects.importer import legacy_id_map
+        from src.projects.shared import get_store
+        from src.projects.store import idea_definition_sha256
+
+        store = get_store()
+        if not idea_id:
+            idea_id = artifact_id if kind_of(artifact_id) == "idea" else legacy_id_map(store).get(artifact_id, "")
+        idea = store.get_idea(idea_id) if idea_id else None
+        if idea and idea.idea_id == idea_id and idea.kind in ("strategy", "factor"):
+            return idea_id, idea.project_id, idea_definition_sha256(idea)
+    except Exception:
+        # The engine can still produce a report. The write path below must
+        # refuse the measurement even if the idea becomes readable later.
         return None
-    # Same header normalisation as read_metrics_trade_count, so the two readers
-    # of this file cannot disagree about a column.
-    row = {(name or "").strip().lower(): value for name, value in row.items()}
-    metrics: dict[str, float] = {}
-    for column in _BENCH_METRIC_COLUMNS:
-        value = parse_finite_float(row.get(column))
-        if value is not None:
-            metrics[column] = value
-    return metrics
+    return None
 
 
 def _record_bench_if_declared(
-    config: dict[str, Any], run_path: Path, *, success: bool
+    config: dict[str, Any], run_path: Path, *, success: bool, launch: tuple[str, str, str] | None,
+    inputs: dict[str, str] | None = None,
 ) -> dict[str, Any] | None:
-    """Record the run in the bench history of the artifact its config declares.
+    """Record the run in the bench history of the idea its config declares.
 
-    A backtest cannot tell which registered artifact it serves, so the link is
-    declared through ``artifact_id`` in ``config.json``. The bench type comes
+    A backtest cannot tell which idea it serves, so the link is declared
+    through ``idea_id`` in ``config.json``. An ``artifact_id`` (the strategy
+    store's id, before ideas) is still read and mapped through the import's id
+    map, so configs written before the project store keep recording. The bench type comes
     from ``bench_type`` in the config and defaults to ``manual`` (see
     ``DECAY_BENCH_TYPES``). ``category`` stays ``None``: grading a run alive or
     dead belongs to the evaluation step, not to the runner that produced the
@@ -119,27 +141,33 @@ def _record_bench_if_declared(
 
     One row is kept per distinct measurement. A rerun that reproduces a stored
     measurement is skipped atomically, even from another directory or
-    concurrent process, so copying a run cannot count as independent evidence; a rerun of the same directory whose metrics or window
-    changed is a new measurement and is recorded.
+    concurrent process. A changed measurement needs a new report directory.
 
     Args:
         config: Parsed ``config.json`` of the run.
         run_path: Resolved run directory.
         success: Whether the backtest engine finished successfully.
+        launch: Declared idea, project and definition digest captured before execution.
+        inputs: Strategy and config digests captured before the subprocess.
 
     Returns:
-        ``None`` when the config declares no ``artifact_id``. Otherwise a dict
-        with ``status`` (``recorded``, ``skipped`` or ``failed``) and
-        ``artifact_id``, plus ``bench_type`` when recorded or ``reason``
-        otherwise. Errors are reported here instead of raised, so bookkeeping
+        ``None`` when the config declares neither id. Otherwise a dict with
+        ``status`` (``recorded``, ``skipped`` or ``failed``) and ``idea_id``
+        (and ``artifact_id`` when that is what the config named), plus
+        ``bench_type`` when recorded or ``reason`` otherwise. A recorded run is
+        also linked to the idea as a run edge carrying its metrics. Errors are reported here instead of raised, so bookkeeping
         never turns a successful backtest into a failed one.
     """
+    idea_id = str(config.get("idea_id") or "").strip()
     artifact_id = str(config.get("artifact_id") or "").strip()
-    if not artifact_id:
+    if not idea_id and not artifact_id:
         return None
 
     def _outcome(status: str, **detail: str) -> dict[str, Any]:
-        return {"status": status, "artifact_id": artifact_id, **detail}
+        named = {"idea_id": idea_id or None}
+        if artifact_id:
+            named["artifact_id"] = artifact_id
+        return {"status": status, **named, **detail}
 
     if not success:
         return _outcome("skipped", reason="backtest did not succeed")
@@ -153,12 +181,19 @@ def _record_bench_if_declared(
         )
 
     try:
-        from src.strategy_discovery.run_artifacts import read_metrics_trade_count
-        from src.strategy_store._shared import get_store
-        from src.strategy_store.models import BenchResult
+        from src.projects.ids import kind_of
+        from src.projects.importer import legacy_id_map
+        from src.projects.run_artifacts import metrics_row, parse_finite_float
+        from src.research_lab.provenance import _file
+        from src.projects.sdm_models import BenchResult
+        from src.projects.shared import get_store
 
-        metrics = _read_bench_metrics(run_path)
-        if metrics is None:
+        if not (run_path / "artifacts/metrics.csv").is_file():
+            return _outcome("skipped", reason="artifacts/metrics.csv missing or empty")
+        data = _file(run_path, "artifacts/metrics.csv").read_bytes()
+        row, trade_count = metrics_row(data)
+        metrics = {k: v for k in _BENCH_METRIC_COLUMNS if (v := parse_finite_float(row.get(k))) is not None}
+        if not row:
             return _outcome("skipped", reason="artifacts/metrics.csv missing or empty")
         if not metrics:
             return _outcome(
@@ -167,25 +202,39 @@ def _record_bench_if_declared(
             )
         # A run without trades has nothing to measure decay against, and its
         # zero-valued metrics would read as a real collapse in performance.
-        trade_count = read_metrics_trade_count(run_path)
         if trade_count is None:
             return _outcome("skipped", reason="metrics.csv has no usable trade_count")
         if trade_count <= 0:
             return _outcome("skipped", reason="backtest produced no trades")
 
         store = get_store()
-        if store.get_artifact(artifact_id) is None:
-            return _outcome("failed", reason="artifact_id is not registered")
+        if not idea_id:
+            idea_id = artifact_id if kind_of(artifact_id) == "idea" else legacy_id_map(store).get(artifact_id, "")
+            if not idea_id:
+                return _outcome("failed", reason="artifact_id was not imported into a project")
+        try:
+            idea = store.get_idea(idea_id)
+        except ValueError:
+            idea = None
+        if idea is None or idea.kind == "hypothesis":
+            return _outcome("failed", reason="idea_id names no strategy or factor idea")
 
+        if launch is None or launch[:2] != (idea_id, idea.project_id):
+            return _outcome("failed", reason="Idea unavailable or changed since launch. Check the idea and rerun.")
+        launch_sha256 = launch[2]
         result = BenchResult(
-            artifact_id=artifact_id,
+            artifact_id=idea_id,
             bench_type=bench_type,
             test_start=str(config.get("start_date") or "") or None,
             test_end=str(config.get("end_date") or "") or None,
             run_dir=str(run_path),
             **metrics,
         )
-        if store.record_bench_once(result) is None:
+        if inputs is None:
+            return _outcome("failed", reason="Missing input hashes at launch. Rerun in a new directory.")
+        digest = _bench_report(run_path, config, inputs, data)
+        attrs = {"metrics": metrics, "bench_type": bench_type, "report_sha256": digest}
+        if store.record_bench(result, once=True, launch_sha256=launch_sha256, run_attrs=attrs) is None:
             return _outcome("skipped", reason="identical bench already recorded")
         return _outcome("recorded", bench_type=bench_type)
     except Exception as exc:  # noqa: BLE001
@@ -205,7 +254,7 @@ def run_backtest(run_dir: str, *, roots: FileRoots) -> str:
     try:
         run_path = safe_run_dir(run_dir, roots=roots)
     except ValueError as exc:
-        return json.dumps({"status": "error", "error": str(exc)}, ensure_ascii=False)
+        return status_error(str(exc))
 
     config_path = run_path / "config.json"
     if not config_path.exists():
@@ -221,13 +270,13 @@ def run_backtest(run_dir: str, *, roots: FileRoots) -> str:
     try:
         config = json.loads(config_path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as e:
-        return json.dumps({"status": "error", "error": f"config.json parse error: {e}"}, ensure_ascii=False)
+        return status_error(f"config.json parse error: {e}")
 
     if "source" not in config:
-        return json.dumps({"status": "error", "error": "config.json missing 'source' field (tushare/okx/yfinance)"}, ensure_ascii=False)
+        return status_error("config.json missing 'source' field (tushare/okx/yfinance)")
 
     if config["source"] not in VALID_SOURCES:
-        return json.dumps({"status": "error", "error": f"source must be one of {VALID_SOURCES}, got: {config['source']}"}, ensure_ascii=False)
+        return status_error(f"source must be one of {VALID_SOURCES}, got: {config['source']}")
 
     signal_path = run_path / "code" / "signal_engine.py"
     if not signal_path.exists():
@@ -248,6 +297,13 @@ def run_backtest(run_dir: str, *, roots: FileRoots) -> str:
         "simulate",
         message=f"running backtest engine (source={source})",
     )
+    launch = _bench_launch(config)
+    inputs = None
+    if launch:
+        try:
+            inputs = _bench_inputs(run_path)
+        except (OSError, ValueError):
+            launch = None
     runner = Runner(timeout=_backtest_timeout_seconds())
     try:
         result = runner.execute(
@@ -276,7 +332,7 @@ def run_backtest(run_dir: str, *, roots: FileRoots) -> str:
         return json.dumps(response, ensure_ascii=False)
 
     # Record lifecycle status so tool-driven runs are ingestible by the
-    # evidence pipeline: refresh_strategy_evidence fail-closes without
+    # evidence pipeline: refresh_evidence fail-closes without
     # state.json, which previously only the runtime loop wrote (#1412).
     # Same contract as the runtime — success, or failure with a reason.
     state_store = RunStateStore()
@@ -285,7 +341,7 @@ def run_backtest(run_dir: str, *, roots: FileRoots) -> str:
     else:
         state_store.mark_failure(run_path, f"backtest engine exited with code {result.exit_code}")
 
-    bench_record = _record_bench_if_declared(config, run_path, success=result.success)
+    bench_record = _record_bench_if_declared(config, run_path, success=result.success, launch=launch, inputs=inputs)
 
     emit_progress("finalize", message="collecting artifacts")
     artifacts_found = {name: str(path) for name, path in result.artifacts.items()}
@@ -325,13 +381,32 @@ def _serialize_result(envelope: dict[str, Any]) -> str:
     summary = envelope.get("summary")
     if isinstance(summary, dict):
         points = summary.get("equity_preview", [])
+        sources = summary.get("metric_sources")
+        if isinstance(sources, dict) and len(encode()) > TOOL_RESULT_LIMIT:
+            # Every field points into the same run. Avoid repeating its absolute
+            # path dozens of times before sacrificing any numerical evidence.
+            summary["metric_sources"] = {k: f"artifacts/metrics.csv::{k}" for k in sources}
+            summary["paths_relative_to"] = "run_dir"
         while len(encode()) > TOOL_RESULT_LIMIT and len(points) > 2:
             count = max(2, len(points) // 2)
             points = [points[i * (len(points) - 1) // (count - 1)] for i in range(count)]
             summary["equity_preview"] = points
         if len(encode()) > TOOL_RESULT_LIMIT:
             envelope.pop("summary")
+            # Preserve verified evidence even for a text-only background wake.
+            facts = {k: summary[k] for k in ("metrics", "execution", "execution_costs", "warnings") if k in summary}
+            facts["metric_source"] = "run_dir/artifacts/metrics.csv, by column name"
+            envelope["run_facts"] = facts
             envelope["summary_omitted"] = "Summary exceeds the result budget; inspect run_card.json locally or use read_run_artifact in meta mode."
+            if len(encode()) > TOOL_RESULT_LIMIT:
+                metrics = facts.get("metrics", {})
+                facts["metrics"] = {k: metrics[k] for k in (
+                    "total_return", "annual_return", "max_drawdown", "sharpe", "trade_count",
+                    "benchmark_return", "benchmark_label", "excess_return", "final_value"
+                ) if k in metrics}
+                facts["partial"] = True
+                if len(encode()) > TOOL_RESULT_LIMIT:
+                    envelope.pop("run_facts")
     if len(encode()) > TOOL_RESULT_LIMIT:
         envelope["artifacts"] = {}
         envelope["artifacts_omitted"] = "Artifact paths exceed the result budget; inspect the run directory with read_file."
@@ -342,18 +417,33 @@ class BacktestTool(FileBoundTool, BaseTool):
     """Backtest execution tool."""
 
     name = "backtest"
+    background_safe = True
     description = (
-        "Run backtest: validate config.json + signal_engine.py, invoke built-in engine. "
-        "For US stocks/ETFs use slippage_us for per-side slippage (5 bps = 0.0005); "
-        "generic commission is not a US slippage setting. Report actual execution_costs "
-        "and returned metric_sources identify the underlying metric files."
+        "Run a backtest on a run directory: validate config.json and signal_engine.py, "
+        "then invoke the built-in engine. For US stocks/ETFs use slippage_us for per-side "
+        "slippage (5 bps = 0.0005); generic commission is not a US slippage setting. "
+        "Report the actual execution_costs; the returned metric_sources identify the "
+        "underlying metric files. Use returned summary or run_facts directly for metrics. "
+        "execution.first_bar/last_bar delimit evaluation after warmup. Distinguish fill_count "
+        "(individual executions) from trade_count. Verify signal timing separately."
     )
+    catalog_summary = "Backtest a prepared run_dir or build and evaluate an Alpha Zoo cash portfolio from alpha_strategy."
     parameters = {
         "type": "object",
         "properties": {
             "run_dir": {"type": "string", "description": "Path to the run directory"},
+            "alpha_strategy": {
+                "type": "object",
+                "description": (
+                    "Instead of a prepared run, supply alpha_ids, codes, start_date, end_date and top_n. "
+                    "Optional method (equal, explicit with weights, ic, icir), window, rebalance "
+                    "(daily, weekly, monthly), initial_cash, source (paper_raw for US/HK native bars and actions), slippage_bps, max_participation "
+                    "(fraction), adv_window, impact_coefficient, fees (market fee overrides), etfs, hk_lot_sizes, idea_id, membership [{known_on,day,members}], actions [{symbol,day,ratio,cash,pay_date,delist}] with raw local bars. "
+                    "For local or paper_raw, optional action_reference supplies separate source, source_sha256, "
+                    "codes, start, end and complete split and cash actions. Unscheduled dividends stay receivable."
+                ),
+            },
         },
-        "required": ["run_dir"],
     }
     repeatable = True
     is_readonly = False
@@ -364,4 +454,27 @@ class BacktestTool(FileBoundTool, BaseTool):
 
     def execute(self, **kwargs) -> str:
         """Execute backtest."""
+        if kwargs.get("alpha_strategy") is not None:
+            return build_alpha_run(kwargs["alpha_strategy"], roots=self.roots)
+        if not kwargs.get("run_dir"):
+            return json.dumps({"status": "error", "error": "Supply run_dir or alpha_strategy"})
         return run_backtest(kwargs["run_dir"], roots=self.roots)
+
+
+def build_alpha_run(spec: dict, *, roots: FileRoots) -> str:
+    """Validate an Alpha Zoo specification and return the sandbox run receipt.
+
+    Args:
+        spec: Structured strategy inputs.
+        roots: Caller path policy.
+
+    Returns:
+        JSON success or validation error.
+    """
+    from src.factors.strategy_run import AlphaStrategyRequest, run_strategy
+
+    try:
+        result = run_strategy(AlphaStrategyRequest.model_validate(spec), roots=roots)
+    except (ValueError, KeyError) as exc:
+        result = {"status": "error", "error": str(exc)}
+    return json.dumps(result, ensure_ascii=False, allow_nan=False)

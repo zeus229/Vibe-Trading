@@ -310,3 +310,172 @@ def test_cli_confirmation_displays_format_and_legacy_relay_preserves_it(monkeypa
         _render_scheduled_proposal(Console(file=output, width=200), recovered)
         assert f"邮件格式: {label}" in output.getvalue()
         assert "[y/N]" in output.getvalue()
+
+
+def test_pending_review_control_cannot_follow_an_edited_task(tmp_path, monkeypatch):
+    import pytest
+    from src.scheduled_research import proposals, service
+
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    store = ScheduledResearchJobStore()
+    monkeypatch.setattr(proposals, "default_store", lambda: store)
+    monkeypatch.setattr(service, "default_store", lambda: store)
+    monkeypatch.setattr(proposals, "scheduler_status", lambda: {"executable": True})
+    for operation in ("pause", "resume", "cancel"):
+        for field, value in (("project_id", "prj_000000000002"), ("prompt", "another"),
+                             ("delivery_target", "other@example.test"), ("created_at", 777),
+                             ("schedule", "90000"), ("config", {"scope": "different"})):
+            job = ScheduledResearchJob(id="review", prompt="review", schedule="60000",
+                                       project_id="prj_000000000001", paused=operation == "resume")
+            store.upsert(job)
+            proposal = (proposals.propose_cancel(job.id) if operation == "cancel"
+                        else proposals.propose_control(job.id, operation))
+            setattr(job, field, value)
+            store.upsert(job)
+            with pytest.raises(proposals.ProposalError, match="changed"):
+                proposals.commit_proposal(proposal["proposal_id"])
+            assert store.get(job.id).to_dict() == job.to_dict()
+            assert "other@example.test" not in json.dumps(proposal)
+
+
+def test_review_proposal_does_not_replace_an_existing_task(tmp_path, monkeypatch):
+    import pytest
+    from src.scheduled_research import proposals
+
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    store = ScheduledResearchJobStore()
+    monkeypatch.setattr(proposals, "default_store", lambda: store)
+    monkeypatch.setattr(proposals, "scheduler_status", lambda: {"executable": True})
+    proposal = proposals.propose_create({**_draft(), "id": "review", "end_at": None})
+    original = ScheduledResearchJob(id="review", prompt="review", schedule="60000", project_id="prj_000000000001")
+    store.upsert(original)
+    with pytest.raises(proposals.ProposalError, match="already exists"):
+        proposals.commit_proposal(proposal["proposal_id"])
+    assert store.get("review").to_dict() == original.to_dict()
+
+
+def test_sqlite_retarget_between_confirmation_check_and_write_is_not_lost(tmp_path, monkeypatch):
+    import pytest
+    from src.scheduled_research import proposals
+
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    store = ScheduledResearchJobStore()
+    concurrent = ScheduledResearchJobStore()
+    monkeypatch.setattr(proposals, "default_store", lambda: store)
+    monkeypatch.setattr(proposals, "scheduler_status", lambda: {"executable": True})
+    verify = proposals._check_target
+
+    def retarget(payload, target):
+        verify(payload, target)
+        changed = concurrent.get(target.id)
+        changed.project_id = "prj_000000000002"
+        assert concurrent.update_current(changed)
+
+    monkeypatch.setattr(proposals, "_check_target", retarget)
+    for operation in ("pause", "cancel"):
+        job = ScheduledResearchJob(id="review", prompt="review", schedule="60000", project_id="prj_000000000001")
+        store.upsert(job)
+        preview = (proposals.propose_cancel(job.id) if operation == "cancel"
+                   else proposals.propose_control(job.id, operation))
+        with pytest.raises(proposals.ProposalError):
+            proposals.commit_proposal(preview["proposal_id"])
+        assert store.get(job.id).project_id == "prj_000000000002" and not store.get(job.id).paused
+
+
+def test_proposal_cannot_replace_job_created_before_confirmation(tmp_path, monkeypatch):
+    import pytest
+
+    from src.scheduled_research import proposals
+
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    monkeypatch.setattr(proposals, "scheduler_status", lambda: {"executable": True})
+    draft = {**_draft(), "id": "collision", "end_at": None}
+    proposal = proposals.propose_create(draft)
+    store = ScheduledResearchJobStore()
+    store.create(build_job_from_draft({**draft, "title": "Existing"}))
+    before = store.get("collision").to_dict()
+    with pytest.raises(proposals.ProposalError, match="already exists"):
+        proposals.commit_proposal(proposal["proposal_id"])
+    assert store.get("collision").to_dict() == before
+
+
+def test_confirmation_binds_reviewed_job(tmp_path, monkeypatch):
+    import pytest
+    from src.scheduled_research import proposals
+    from src.scheduled_research.playbooks import get_playbook
+
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    monkeypatch.setattr(proposals, "scheduler_status", lambda: {"executable": True})
+    store = proposals.default_store()
+    for action in ("pause", "resume", "cancel"):
+        def propose():
+            if action == "cancel":
+                return proposals.propose_cancel(action)["proposal_id"]
+            return proposals.propose_control(action, action)["proposal_id"]
+
+        store.create(get_playbook("premarket-brief").to_job(job_id=action))
+        old = store.get(action)
+        pending = propose()
+        store.delete(action)
+        replacement = get_playbook("portfolio-checkup").to_job(job_id=action)
+        replacement.paused = action == "resume"
+        store.create(replacement)
+        before = store.get(action).to_dict()
+        with pytest.raises(proposals.ProposalError, match="new proposal"):
+            proposals.commit_proposal(pending)
+        assert not store.delete(action, expected=old)
+        assert store.get(action).to_dict() == before
+        fresh = propose()
+        assert proposals.commit_proposal(fresh)["status"] == "committed"
+        assert proposals.commit_proposal(fresh)["status"] == "committed"
+        if action == "cancel":
+            assert store.get(action) is None
+        else:
+            assert store.get(action).paused == (action == "pause")
+
+
+def test_old_or_recreated_job_requires_new_confirmation(tmp_path, monkeypatch):
+    import pytest
+    from src.scheduled_research import proposals
+    from src.scheduled_research.playbooks import get_playbook
+
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    monkeypatch.setattr(proposals, "scheduler_status", lambda: {"executable": True})
+    store = proposals.default_store()
+    job = get_playbook("premarket-brief").to_job(job_id="same")
+    store.create(job)
+    pending = proposals.propose_cancel(job.id)["proposal_id"]
+    store.delete(job.id)
+    store.create(job)
+    with pytest.raises(proposals.ProposalError, match="new proposal"):
+        proposals.commit_proposal(pending)
+
+    legacy = proposals.propose_control(job.id, "pause")["proposal_id"]
+    payload = proposals._read(legacy)
+    payload.pop("job_revision")
+    proposals._write(proposals._path(legacy), payload)
+    with pytest.raises(proposals.ProposalError, match="new proposal"):
+        proposals.commit_proposal(legacy)
+    assert store.get(job.id).to_dict() == job.to_dict()
+
+
+def test_pending_control_rejects_recreated_or_reverted_job(tmp_path, monkeypatch):
+    import pytest
+    from src.scheduled_research import proposals
+
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    store = proposals.default_store()
+    for action in ("recreate", "revert"):
+        job = ScheduledResearchJob(id=action, prompt="original", schedule="60000")
+        store.create(job)
+        pending = proposals.propose_control(job.id, "pause")
+        if action == "recreate":
+            assert store.delete(job.id)
+            store.create(job)
+        else:
+            for prompt in ("edited", "original"):
+                job.prompt = prompt
+                assert store.update_current(job)
+        with pytest.raises(proposals.ProposalError, match="new proposal"):
+            proposals.commit_proposal(pending["proposal_id"])
+        assert not store.get(job.id).paused

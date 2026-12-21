@@ -11,9 +11,14 @@ The multiplier affects:
 
 from __future__ import annotations
 
+import logging
 from abc import abstractmethod
+from typing import Mapping, TypeVar
 
 from backtest.engines.base import BaseEngine
+
+
+_T = TypeVar("_T")
 
 
 class FuturesBaseEngine(BaseEngine):
@@ -22,6 +27,20 @@ class FuturesBaseEngine(BaseEngine):
     Subclasses must implement ``get_contract_multiplier(symbol)``
     in addition to the standard market-rule methods.
     """
+
+    def _priced(self, table: Mapping[str, _T], product: str, default: _T, field: str) -> _T:
+        """Record each fallback once per run for the pricing assumptions report."""
+        if product in table:
+            return table[product]
+        key = (product, field)
+        if key not in self._pricing_defaults:
+            self._pricing_defaults[key] = default
+            logging.getLogger(type(self).__module__).warning(
+                "%s futures product %r has no %s entry; pricing it on the "
+                "generic default %r. The backtest reports this under pricing_assumptions.",
+                self._pricing_region, product, field, default,
+            )
+        return default
 
     @abstractmethod
     def get_contract_multiplier(self, symbol: str) -> float:
@@ -60,3 +79,16 @@ class FuturesBaseEngine(BaseEngine):
         # which the caller's `size <= 0` guard would then reject outright.
         cm = self.get_contract_multiplier(symbol)
         return target_notional / (abs(price) * cm)
+
+
+    def _engine_diagnostics(self) -> dict[str, object]:
+        """Report every table lookup this run priced on a generic default."""
+        defaults = getattr(self, "_pricing_defaults", None)
+        if not defaults:
+            return {}
+        return {
+            "pricing_assumptions": [
+                {"product": product, "field": field, "value": value}
+                for (product, field), value in sorted(defaults.items())
+            ]
+        }

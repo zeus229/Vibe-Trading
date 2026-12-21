@@ -1,8 +1,8 @@
 [project]
 name = "vibe-trading-ai"
-version = "0.1.20"
+version = "0.1.21"
 description = "Natural-language finance research AI agent with backtesting"
-requires-python = ">=3.11"
+requires-python = ">=3.11,<3.15"
 license = "MIT"
 readme = "README.md"
 authors = [
@@ -15,16 +15,14 @@ classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Office/Business :: Financial :: Investment",
 ]
 dependencies = [
     "rich>=13.0.0",
     "pyyaml>=6.0.0",
-    "langchain>=1.3.9,<2",
     "langchain-core>=1.0.0,<2",
     "langchain-openai>=1.0.0,<2",
-    "langgraph>=1.2.14,<1.3",
-    "langgraph-checkpoint>=2.1.0,<5",
     "python-dotenv>=1.0.0",
     "httpx>=0.28.0",
     "h2>=4.4.1",
@@ -38,12 +36,12 @@ dependencies = [
     "pypdf>=6.21.2",
     "Pillow>=13.0.0",
     "numpy>=1.24.0",
+    "baostock==0.9.4",
     "exchange-calendars>=4.13.2,<5",
     "scipy>=1.10.0",
     "bottleneck>=1.3.7",
     "duckdb>=1.2.0",
     "scikit-learn>=1.3.0",
-    "joblib>=1.3.0",
     "tushare>=1.2.89",
     "requests>=2.31.0",
     "yfinance>=0.2.30",
@@ -57,11 +55,11 @@ dependencies = [
     "brotli>=1.2.1; platform_python_implementation == 'CPython'",
     "brotlicffi>=1.2.1.0; platform_python_implementation != 'CPython'",
     "certifi>=2026.10.18",
-    "dnspython>=2.9.0",
+    "dnspython>=2.9.2",
     "joserfc>=1.7.6",
-    "langgraph-sdk>=0.4.6",
     "urllib3>=2.8.0",
-    "opentelemetry-api>=1.45.1",
+    # FastAPI 0.165.1 calls get_logger with positional arguments removed in 1.46.
+    "opentelemetry-api>=1.45.2,<1.46",
     "fastapi>=0.104.0",
     "uvicorn[standard]>=0.24.0",
     "websockets>=12.0",
@@ -89,10 +87,7 @@ dependencies = [
     "mistune>=3.0.0",
     "nh3>=0.2.18",
     "weasyprint>=60.0",
-    # weasyprint needs system pango/cairo libraries pip cannot install; where
-    # they are missing the shadow report degraded to HTML-only. reportlab
-    # ships binary wheels everywhere and backs the pure-Python PDF fallback
-    # (shadow_account/pdf_fallback.py) so the PDF renders on any host.
+    # ReportLab renders PDFs when WeasyPrint lacks native system libraries.
     "reportlab>=4.0",
     "arabic-reshaper>=3.0.1",
     "python-bidi>=0.6.11",
@@ -115,7 +110,8 @@ py-modules = ["api_server", "mcp_server"]
 
 [tool.setuptools.packages.find]
 where = ["agent"]
-include = ["src*", "backtest*", "cli*", "evals*", "vibe_trading*"]
+# Research Lab uses the harness. Keep the other evaluators in source distributions only.
+include = ["src*", "backtest*", "cli*", "evals.harness", "vibe_trading*"]
 
 [tool.setuptools.package-data]
 "vibe_trading" = ["py.typed"]
@@ -125,16 +121,22 @@ include = ["src*", "backtest*", "cli*", "evals*", "vibe_trading*"]
     "skills/**/*.json",
     "skills/**/*.py",
     "providers/*.json",
+    "memory/*.yaml",
     "product/*.json",
-    "tools/paper_trade/*.json",
     "data_gateway/*.json",
-    "tools/paper_trade/*.md",
-    "pixel_agents/*.json",
+    "projects/projects.yaml",
+    "trading/public_reads.json",
+    "trading/public_failures.json",
+    "paper/*.yaml",
+    "personal/*.yaml",
+    "paper/*.md",
     "scheduled_research/playbooks/*.md",
-    "swarm/presets/*.yaml",
-    "shadow_account/templates/*.j2",
-    "shadow_account/templates/*.html",
-    "shadow_account/templates/*.css",
+    "desk/template_labels.yaml",
+    "desk/desk.yaml",
+    "desk/families.yaml",
+    "desk/lead.yaml",
+    "desk/roles/*.yaml",
+    "desk/templates/*.yaml",
     "shadow_account/assets/*.ttf",
     "shadow_account/assets/*.txt",
     "shadow_account/assets/*.md",
@@ -144,8 +146,20 @@ include = ["src*", "backtest*", "cli*", "evals*", "vibe_trading*"]
 "src.factors" = ["*.json", "zoo/**/*.yaml", "zoo/**/*.md", "zoo/**/NOTICE"]
 
 [project.optional-dependencies]
+execution = ["nautilus-trader==1.231.0; python_version >= '3.12'"]
+shoonya = [
+    "NorenRestApiPy==0.0.22",
+    "pyotp",
+    "websocket-client",
+]
+dhan = [
+    "dhanhq==2.3.0",
+]
+okx = [
+    "python-okx==0.4.5",
+]
 ibkr = [
-    "ib_async>=2.0",
+    "ib_async>=2.1",
 ]
 longbridge = [
     "longbridge>=0.2.5",
@@ -202,12 +216,6 @@ stats = [
     # extra, so the base install stays lean and nothing silently degrades.
     "statsmodels>=0.14",
     "arch>=6.0",
-]
-ashare = [
-    # Free, no-auth A-share source over BaoStock's TCP protocol; bypasses the
-    # HTTP CDN IP blocks that affect eastmoney-backed sources. The Tencent
-    # A-share loader needs no extra dependency (stdlib HTTP only).
-    "baostock>=0.8.8",
 ]
 harmonic = [
     "pyharmonics>=1.5.0",

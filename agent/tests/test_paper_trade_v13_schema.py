@@ -27,24 +27,21 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import replace
-from pathlib import Path
 
 import pandas as pd
 import pytest
 
-from src.tools.paper_trade import engine, state_hash, wire
-import src.tools.paper_trade.schema as schema_module
-from src.tools.paper_trade.data import fetch_market_data
-from src.tools.paper_trade.schema import (
+from src.paper.matching import engine, state_hash, wire
+from src.paper.matching.data import fetch_market_data
+from tests.paper_contracts import _CONTRACT_SCHEMA_PATHS, load_contract_schema, validate_payload
+from src.paper.matching.schema import (
     CANCELED_REASON_CODE,
     SCHEMA_VERSION_V1_2,
     SCHEMA_VERSION_V1_3,
     CanceledOrder,
     PaperTradeStepResult,
     SCHEMA_VERSIONS,
-    load_contract_schema,
     parse_request,
-    validate_payload,
 )
 
 _DAY = "2026-10-20"
@@ -127,8 +124,8 @@ def _partial_session() -> pd.DataFrame:
     return _intraday(
         _DAY,
         (
-            (10.00, 10.00, 10.00, 10.00, 600.0),
-            (10.20, 10.20, 10.20, 10.20, 400.0),
+            (10.00, 10.00, 10.00, 10.00, 1000.0),
+            (10.20, 10.20, 10.20, 10.20, 0.0),
         ),
     )
 
@@ -485,30 +482,14 @@ def test_volume_cap_cancel_reason_is_accepted_only_by_a_v13_document() -> None:
     )
 
 
-# ── the two pt-v1.3 JSON contracts (T14) ────────────────────────────────────
+# ── the archived pt-v1.3 JSON contract ────────────────────────────────────
 
-_PACKAGED_CONTRACT = (
-    Path(schema_module.__file__).resolve().parent / "paper_trade_step-v1.3.json"
-)
-_PUBLISHED_CONTRACT = (
-    Path(__file__).resolve().parents[2]
-    / "schema"
-    / "tool_contracts"
-    / "paper_trade_step-v1.3.json"
-)
-
-
-def test_v13_contract_files_exist_and_are_byte_identical() -> None:
-    assert _PACKAGED_CONTRACT.is_file()
-    assert _PUBLISHED_CONTRACT.is_file()
-    assert _PACKAGED_CONTRACT.read_bytes() == _PUBLISHED_CONTRACT.read_bytes(), (
-        "the packaged contract and its published mirror must stay byte-identical"
-    )
+_ARCHIVED_CONTRACT = _CONTRACT_SCHEMA_PATHS[SCHEMA_VERSION_V1_3]
 
 
 def test_v13_contract_is_registered_for_the_loader() -> None:
     assert SCHEMA_VERSION_V1_3 in SCHEMA_VERSIONS
-    assert schema_module._CONTRACT_SCHEMA_PATHS[SCHEMA_VERSION_V1_3] == _PACKAGED_CONTRACT
+    assert _CONTRACT_SCHEMA_PATHS[SCHEMA_VERSION_V1_3] == _ARCHIVED_CONTRACT
     result = load_contract_schema("result", version=SCHEMA_VERSION_V1_3)
     assert result["properties"]["schema_version"]["enum"] == [
         "pt-v1.1",
@@ -518,7 +499,7 @@ def test_v13_contract_is_registered_for_the_loader() -> None:
 
 
 def test_v13_contract_declares_the_volume_share_request_and_order_states() -> None:
-    document = json.loads(_PACKAGED_CONTRACT.read_text(encoding="utf-8"))
+    document = json.loads(_ARCHIVED_CONTRACT.read_text(encoding="utf-8"))
     assert document["version"] == SCHEMA_VERSION_V1_3
     assert document["schemas"]["result"]["$id"].endswith("paper_trade_step-v1.3/result.json")
 

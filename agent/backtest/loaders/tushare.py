@@ -1,7 +1,7 @@
 """Tushare loader for A-share daily and intraday bars plus optional fundamentals.
 
 Supports ``interval``: 1D (default) / 1m / 5m / 15m / 30m / 1H.
-Minute data uses ``pro.stk_mins()`` (Tushare points >= 2000).
+A-shares use ``pro.stk_mins()``. Hong Kong 1m uses separately entitled ``pro.hk_mins()``.
 """
 
 import logging
@@ -10,10 +10,12 @@ from typing import Any, Callable, Dict, List, Optional
 
 import pandas as pd
 
+from backtest.loaders._hk_minutes import _close_labelled, _hk_minutes
 from backtest.loaders._symbol_utils import _is_etf_listed
 from backtest.loaders.base import (
     RAW_CACHE_FIELDS,
     cached_loader_fetch,
+    label_intraday_bars,
     stamp_raw,
     validate_date_range,
     wants_raw,
@@ -87,10 +89,76 @@ def _call_with_backoff(fn: Callable[..., Any], /, **kwargs: Any) -> Any:
     return fn(**kwargs)
 
 
+#: Smallest single-call row cap among the endpoints paged below (fund_daily
+#: and fund_adj: 2000; daily 6000, hk_daily 5000, index_daily 8000, per the
+#: bundled references). A page shorter than this cannot have been cut.
+_MIN_PAGE_ROWS = 2000
+#: Safety stop: 50 pages of 2000 rows is far beyond any daily history.
+_MAX_PAGES = 50
+
+
+def _fetch_pages(fn: Callable[..., Any], *, ts_code: str, start_date: str, end_date: str) -> Any:
+    """Fetch a date-ranged Tushare endpoint whole, paging back from the end.
+
+    Each call returns at most a fixed number of rows, newest first, so a long
+    range served in one call silently lost its earliest rows (#2503). While a
+    page is full and has not reached ``start_date``, the next page asks for
+    the dates before its earliest row.
+
+    Args:
+        fn: The endpoint callable, e.g. ``api.daily``.
+        ts_code: Tushare code.
+        start_date: ``YYYYMMDD`` start.
+        end_date: ``YYYYMMDD`` end.
+
+    Returns:
+        All pages concatenated (one row per ``trade_date``), or what the first
+        call returned when it was empty or not a frame.
+
+    Raises:
+        Exception: Any page's own failure, so a partial history is never
+            returned as complete.
+        RuntimeError: When ``_MAX_PAGES`` pages still have not reached the start.
+    """
+    pages = []
+    upper = end_date
+    for _ in range(_MAX_PAGES):
+        page = _call_with_backoff(fn, ts_code=ts_code, start_date=start_date, end_date=upper)
+        if not isinstance(page, pd.DataFrame) or page.empty or "trade_date" not in page.columns:
+            if not pages:
+                return page
+            break
+        pages.append(page)
+        earliest = str(page["trade_date"].min())
+        if len(page) < _MIN_PAGE_ROWS or earliest <= start_date:
+            break
+        upper = (pd.Timestamp(earliest) - pd.Timedelta(days=1)).strftime("%Y%m%d")
+        if upper < start_date:
+            break
+    else:
+        raise RuntimeError(
+            f"tushare {ts_code}: {_MAX_PAGES} pages did not reach {start_date}"
+        )
+    frame = pd.concat(pages, ignore_index=True)
+    return frame.drop_duplicates(subset="trade_date", keep="first").reset_index(drop=True)
+
+
 logger = logging.getLogger(__name__)
 
 
 TUSHARE_TOKEN_PLACEHOLDERS = {"", "your-tushare-token"}
+
+
+def _build_api(purpose: str) -> Any:
+    """Build a client for a feature that requires a configured token."""
+    from src.config.accessor import get_env_config
+
+    token = get_env_config().data.tushare_token.strip()
+    if token in TUSHARE_TOKEN_PLACEHOLDERS:
+        raise RuntimeError(f"TUSHARE_TOKEN not configured; required for {purpose}")
+    import tushare as ts
+
+    return ts.pro_api(token)
 
 
 def _is_index(code: str) -> bool:
@@ -259,21 +327,21 @@ class DataLoader:
 
         if _is_etf_listed(code):
             endpoint_name = "fund_daily"
-            df = self.api.fund_daily(ts_code=code, start_date=start_date, end_date=end_date)
+            df = _fetch_pages(self.api.fund_daily, ts_code=code, start_date=start_date, end_date=end_date)
             adjust = getattr(self.api, "fund_adj", None)
         elif _is_index(code):
             endpoint_name = "index_daily"
-            df = self.api.index_daily(ts_code=code, start_date=start_date, end_date=end_date)
+            df = _fetch_pages(self.api.index_daily, ts_code=code, start_date=start_date, end_date=end_date)
             # An index level is already continuous across its members' ex-dates.
             adjust = None
         elif _is_hk_equity(code):
             endpoint_name = "hk_daily"
-            df = _call_with_backoff(self.api.hk_daily, ts_code=code, start_date=start_date, end_date=end_date)
+            df = _fetch_pages(self.api.hk_daily, ts_code=code, start_date=start_date, end_date=end_date)
             # Tushare publishes no HK adjustment-factor series.
             adjust = None
         else:
             endpoint_name = "daily"
-            df = _call_with_backoff(self.api.daily, ts_code=code, start_date=start_date, end_date=end_date)
+            df = _fetch_pages(self.api.daily, ts_code=code, start_date=start_date, end_date=end_date)
             adjust = getattr(self.api, "adj_factor", None)
 
         if df is None or df.empty:
@@ -293,7 +361,7 @@ class DataLoader:
             return ohlcv
 
         try:
-            factor = _call_with_backoff(adjust, ts_code=code, start_date=start_date, end_date=end_date)
+            factor = _fetch_pages(adjust, ts_code=code, start_date=start_date, end_date=end_date)
         except Exception as exc:  # noqa: BLE001 - one bad fetch must not raise
             logger.warning("tushare adjustment-factor fetch failed for %s: %s", code, exc)
             factor = None
@@ -364,6 +432,33 @@ class DataLoader:
 
         return result
 
+    def _hk_history(self, code, start_date, end_date):
+        """Fetch complete HK sessions in shares, never mainland board lots."""
+        from src.data_gateway.calendars import schedule
+
+        prepared = schedule("hk_equity", start_date, end_date)
+        days = prepared[2].index
+        symbol = code.upper().split(".")[0].zfill(5) + ".HK"
+        pages = []
+        # https://tushare.pro/document/2?doc_id=304
+        # Up to 330 continuous minutes + two auction prints per session.
+        per_page = 8000 // 332
+        fetch = managed_reader(self.api.hk_mins)
+        for i in range(0, len(days), per_page):
+            window = days[i:i + per_page]
+            page = fetch(ts_code=symbol, freq="1min", start_date=f"{window[0]:%Y-%m-%d} 00:00:00",
+                         end_date=f"{window[-1]:%Y-%m-%d} 23:59:59")
+            if page is None or page.empty or not page["ts_code"].eq(symbol).fillna(False).all():
+                raise ValueError("Missing or wrong-symbol Tushare HK minute page")
+            page = page.rename(columns={"vol": "volume"}).set_index("trade_time")
+            page.index = pd.to_datetime(page.index).rename("trade_date")
+            if not page.index.normalize().isin(window).all():
+                raise ValueError("Out-of-window Tushare HK minute page")
+            pages.append(page[["open", "high", "low", "close", "volume"]].apply(pd.to_numeric))
+        if not pages:
+            return None
+        return _close_labelled(pd.concat(pages), self.name, code, start_date, end_date, prepared)
+
     def _fetch_minutes(
         self,
         codes: List[str],
@@ -393,6 +488,16 @@ class DataLoader:
         result: Dict[str, pd.DataFrame] = {}
 
         for code in codes:
+            if _hk_minutes(code, interval):
+                try:
+                    frame = self._hk_history(code, start_date, end_date)
+                    if frame is not None:
+                        result[code] = frame
+                except Exception as exc:
+                    # Do not log SDK exception text, which may include a token.
+                    logger.warning("No complete hk_mins history for %s (%s). Check entitlement and date range.",
+                                   code, type(exc).__name__)
+                continue
             if _is_etf_listed(code):
                 # tushare has no fund_mins endpoint; ETF intraday is unavailable
                 logger.warning("tushare does not support intraday data for %s (ETF); skipping", code)
@@ -424,7 +529,12 @@ class DataLoader:
                 ohlcv = df[["open", "high", "low", "close", "volume"]].dropna(
                     subset=["open", "high", "low", "close"]
                 )
-                result[code] = ohlcv
+                ohlcv = label_intraday_bars(
+                    ohlcv, source=self.name, code=code, interval=interval,
+                    start_date=start_date, end_date=end_date,
+                )
+                if not ohlcv.empty:
+                    result[code] = ohlcv
             except Exception as exc:
                 logger.warning("failed to fetch minute data %s: %s", code, exc)
         return result

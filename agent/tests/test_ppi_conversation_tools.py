@@ -323,7 +323,7 @@ def test_real_session_service_scopes_api_and_scheduled_attempts(tmp_path, monkey
 
     llm = SimpleNamespace(aclose=AsyncMock())
     monkeypatch.setattr("src.session.model_selection.chat_llm_for_session", lambda *a, **k: llm)
-    monkeypatch.setattr("src.memory.persistent.PersistentMemory", lambda: object())
+    monkeypatch.setattr("src.memory.store.MemoryStore", lambda *a, **k: None)
     monkeypatch.setattr("src.config.loader.load_runtime_agent_config", lambda overrides=None: _config())
     service = SessionService(policy=ToolPolicy.from_config(get_env_config()), store=SessionStore(tmp_path / "sessions"),
                              event_bus=EventBus(), runs_dir=tmp_path / "runs")

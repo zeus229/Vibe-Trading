@@ -6,148 +6,168 @@ from src.providers.registry import get_provider_capabilities
 
 def _validate_api_key(api_key: str, expected_prefix: str | None) -> bool:
     """Basic API-key format validation used during interactive setup."""
-    if expected_prefix is None:
-        return True
-    return api_key.startswith(expected_prefix)
+    from src.providers.selection import LLM_API_KEY_PLACEHOLDERS, is_configured_secret
+
+    from src.providers.request_guards import _validate_authorization_credential
+
+    try:
+        _validate_authorization_credential(api_key, source="API key")
+    except RuntimeError:
+        return False
+    return is_configured_secret(api_key, LLM_API_KEY_PLACEHOLDERS) and (
+        not expected_prefix or api_key.startswith(expected_prefix)
+    )
 
 
-def cmd_memory_list(memory_type: common.Optional[str] = None, *, memory_dir: common.Optional[common.Path] = None) -> int:
-    """List persisted memory entries.
+def utc_today():
+    from src.memory.store import utc_now
+
+    return utc_now().date()
+
+
+def _store(memory_dir: common.Optional[common.Path]):
+    from src.memory.store import MemoryStore
+
+    return MemoryStore(memory_dir)
+
+
+def _kind_cell(kind: str) -> str:
+    style = common._MEMORY_KIND_STYLES.get(kind, "white")
+    return f"[{style}]{kind}[/{style}]"
+
+
+def _not_found(name: str) -> int:
+    common.console.print(f"[red]Memory not found:[/red] {common.rich_escape(name)}")
+    common.console.print("[dim]Run `vibe-trading memory list` to see available names.[/dim]")
+    return common.EXIT_USAGE_ERROR
+
+
+def cmd_memory_list(kind: common.Optional[str] = None, *, memory_dir: common.Optional[common.Path] = None) -> int:
+    """List saved notes.
 
     Args:
-        memory_type: Optional memory type filter.
-        memory_dir: Optional override for the persistent memory directory.
+        kind: Optional note kind filter.
+        memory_dir: Optional override for the memory directory.
 
     Returns:
-        Success after listing matching entries or reporting an empty result.
+        Success after listing matching notes or reporting an empty result.
     """
-    from src.memory.persistent import PersistentMemory
-
-    pm = PersistentMemory(memory_dir=memory_dir)
-    entries = pm.list_entries()
-    if memory_type:
-        entries = [e for e in entries if e.memory_type == memory_type]
-
-    if not entries:
-        scope = f" type={memory_type}" if memory_type else ""
-        common.console.print(f"[dim]No memory entries found{scope}.[/dim]")
+    store = _store(memory_dir)
+    today = utc_today()
+    notes = [n for n in store.notes() if kind is None or n.kind == kind]
+    if not notes:
+        scope = f" kind={kind}" if kind else ""
+        common.console.print(f"[dim]No notes found{scope}.[/dim]")
+        common.console.print(f"[dim]Profile and rules: {common.rich_escape(str(store.profile_path))} (vibe-trading memory edit profile)[/dim]")
         return common.EXIT_SUCCESS
 
-    entries.sort(key=lambda e: -e.modified_at)
-    table = common.Table(title="Persistent Memory", box=common.box.SIMPLE_HEAVY, show_lines=False)
-    table.add_column("Title", style="bold")
-    table.add_column("Type")
+    notes.sort(key=lambda n: n.updated_at, reverse=True)
+    table = common.Table(title="Memory notes", box=common.box.SIMPLE_HEAVY, show_lines=False)
+    table.add_column("Name", style="bold")
+    table.add_column("Kind")
     table.add_column("Description", overflow="fold")
-    table.add_column("Modified", style="dim")
-
-    for e in entries:
-        style = common._MEMORY_TYPE_STYLES.get(e.memory_type, "white")
-        modified = common.datetime.fromtimestamp(e.modified_at).strftime("%Y-%m-%d %H:%M")
-        table.add_row(
-            common.rich_escape(e.title),
-            f"[{style}]{e.memory_type}[/{style}]",
-            common.rich_escape(e.description) or "—",
-            modified,
-        )
-
+    table.add_column("By", style="dim")
+    table.add_column("Saved", style="dim")
+    for n in notes:
+        saved = n.updated_at.date().isoformat() + (" [yellow]STALE[/yellow]" if n.stale(today) else "")
+        table.add_row(common.rich_escape(n.name), _kind_cell(n.kind), common.rich_escape(n.description) or "—", n.source, saved)
     common.console.print(table)
-    common.console.print(f"[dim]{len(entries)} entr{'y' if len(entries) == 1 else 'ies'}[/dim]")
+    common.console.print(f"[dim]{len(notes)} note{'' if len(notes) == 1 else 's'} in {common.rich_escape(str(store.notes_dir))}[/dim]")
     return common.EXIT_SUCCESS
 
 
 def cmd_memory_show(name: str, *, memory_dir: common.Optional[common.Path] = None) -> int:
-    """Show full content of a single memory entry.
+    """Show a note, a thesis (by symbol) or the profile (``profile``).
 
     Args:
-        name: Entry title or filename stem.
-        memory_dir: Optional override for the persistent memory directory.
+        name: Note name or file stem, a thesis symbol, or ``profile``.
+        memory_dir: Optional override for the memory directory.
 
     Returns:
-        Success after printing the entry, or a usage error if it is missing.
+        Success after printing it, or a usage error if nothing matches.
     """
-    from src.memory.persistent import PersistentMemory
+    from src.memory.theses import get_thesis
 
-    pm = PersistentMemory(memory_dir=memory_dir)
-    entry = pm.find(name)
-    if entry is None:
-        common.console.print(f"[red]Memory not found:[/red] {common.rich_escape(name)}")
-        common.console.print("[dim]Run `vibe-trading memory list` to see available titles.[/dim]")
+    store = _store(memory_dir)
+    if name == "profile":
+        common.console.print(common.rich_escape(store.profile()) or f"[dim](empty) {common.rich_escape(str(store.profile_path))}[/dim]")
+        return common.EXIT_SUCCESS
+    try:
+        note = store.find(name)
+    except ValueError as exc:
+        common.console.print(f"[red]{common.rich_escape(str(exc))}[/red]")
         return common.EXIT_USAGE_ERROR
-
-    style = common._MEMORY_TYPE_STYLES.get(entry.memory_type, "white")
-    header = (
-        f"[bold]{common.rich_escape(entry.title)}[/bold]\n"
-        f"[{style}]{entry.memory_type}[/{style}]  •  [dim]{common.rich_escape(entry.path.name)}[/dim]\n"
-        f"[dim]{common.rich_escape(entry.description)}[/dim]"
-    )
-    common.console.print(common.Panel(header, border_style="cyan"))
-    common.console.print(common.rich_escape(entry.body.rstrip()) or "[dim](empty body)[/dim]")
+    path = note.path if note else None
+    if path is None:
+        thesis = get_thesis(store, name)
+        path = thesis.path if thesis else None
+    if path is None:
+        return _not_found(name)
+    common.console.print(common.Panel(f"[dim]{common.rich_escape(str(path))}[/dim]", border_style="cyan"))
+    common.console.print(common.rich_escape(path.read_text(encoding="utf-8").rstrip()))
     return common.EXIT_SUCCESS
 
 
 def cmd_memory_search(query: str, max_results: int = 5, *, memory_dir: common.Optional[common.Path] = None) -> int:
-    """Run keyword recall and display the top matches.
+    """Search notes and the journal the way recall does.
 
     Args:
-        query: Search text used for keyword recall.
-        max_results: Maximum number of matches to display.
-        memory_dir: Optional override for the persistent memory directory.
+        query: Search text.
+        max_results: Maximum notes and journal lines to display.
+        memory_dir: Optional override for the memory directory.
 
     Returns:
         Success after printing matches or reporting an empty result.
     """
-    from src.memory.persistent import PersistentMemory
+    from src.memory import journal
+    from src.memory.recall import relevant_notes
 
-    pm = PersistentMemory(memory_dir=memory_dir)
-    results = pm.find_relevant(query, max_results=max_results)
-    if not results:
+    store = _store(memory_dir)
+    notes = relevant_notes(store, query, count=max_results)
+    lines = journal.search(store, query, max_results)
+    if not notes and not lines:
         common.console.print(f"[dim]No matches for[/dim] [bold]{common.rich_escape(query)}[/bold]")
         return common.EXIT_SUCCESS
-
-    table = common.Table(title=f"Recall: {common.rich_escape(query)}", box=common.box.SIMPLE_HEAVY, show_lines=False)
-    table.add_column("Rank", style="dim", width=4)
-    table.add_column("Title", style="bold")
-    table.add_column("Type")
-    table.add_column("Description", overflow="fold")
-
-    for rank, e in enumerate(results, start=1):
-        style = common._MEMORY_TYPE_STYLES.get(e.memory_type, "white")
-        table.add_row(
-            str(rank),
-            common.rich_escape(e.title),
-            f"[{style}]{e.memory_type}[/{style}]",
-            common.rich_escape(e.description) or "—",
-        )
-
-    common.console.print(table)
+    if notes:
+        table = common.Table(title=f"Notes: {common.rich_escape(query)}", box=common.box.SIMPLE_HEAVY, show_lines=False)
+        table.add_column("Rank", style="dim", width=4)
+        table.add_column("Name", style="bold")
+        table.add_column("Kind")
+        table.add_column("Description", overflow="fold")
+        for rank, n in enumerate(notes, start=1):
+            table.add_row(str(rank), common.rich_escape(n.name), _kind_cell(n.kind), common.rich_escape(n.description) or "—")
+        common.console.print(table)
+    if lines:
+        common.console.print("[bold]Journal[/bold]")
+        for line in lines:
+            common.console.print(f"  {common.rich_escape(line)}")
     return common.EXIT_SUCCESS
 
 
 def cmd_memory_forget(name: str, *, yes: bool = False, memory_dir: common.Optional[common.Path] = None) -> int:
-    """Remove a memory entry by name.
+    """Delete a note, including one the user wrote.
 
     Args:
-        name: Title or filename stem of the entry to remove.
-        yes: Whether to remove the entry without prompting.
-        memory_dir: Optional override for the persistent memory directory.
+        name: Note name or file stem.
+        yes: Whether to delete without prompting.
+        memory_dir: Optional override for the memory directory.
 
     Returns:
-        Success after removal or a declined confirmation, a usage error for an unknown entry or
-        unavailable confirmation input, or failure if removal fails.
+        Success after removal or a declined confirmation, or a usage error for an unknown note
+        or unavailable confirmation input.
     """
-    from src.memory.persistent import PersistentMemory
-
-    pm = PersistentMemory(memory_dir=memory_dir)
-    entry = pm.find(name)
-    if entry is None:
-        common.console.print(f"[red]Memory not found:[/red] {common.rich_escape(name)}")
+    store = _store(memory_dir)
+    try:
+        note = store.find(name)
+    except ValueError as exc:
+        common.console.print(f"[red]{common.rich_escape(str(exc))}[/red]")
         return common.EXIT_USAGE_ERROR
-
+    if note is None:
+        return _not_found(name)
     if not yes:
-        style = common._MEMORY_TYPE_STYLES.get(entry.memory_type, "white")
         common.console.print(
-            f"About to forget [bold]{common.rich_escape(entry.title)}[/bold] "
-            f"([{style}]{entry.memory_type}[/{style}], {common.rich_escape(entry.path.name)})."
+            f"About to forget [bold]{common.rich_escape(note.name)}[/bold] "
+            f"({_kind_cell(note.kind)}, {common.rich_escape(note.path.name)})."
         )
         try:
             proceed = common.Confirm.ask("Proceed?", default=False)
@@ -157,12 +177,92 @@ def cmd_memory_forget(name: str, *, yes: bool = False, memory_dir: common.Option
         if not proceed:
             common.console.print("[dim]Aborted.[/dim]")
             return common.EXIT_SUCCESS
+    store.forget(note, by_user=True)
+    common.console.print(f"[green]Forgot[/green] {common.rich_escape(note.name)}")
+    return common.EXIT_SUCCESS
 
-    if pm.remove_entry(entry):
-        common.console.print(f"[green]Forgot[/green] {common.rich_escape(entry.title)}")
+
+def cmd_memory_edit(name: str, *, memory_dir: common.Optional[common.Path] = None) -> int:
+    """Open the profile, a note or a thesis in ``$EDITOR``; an edited note or thesis becomes the user's.
+
+    Args:
+        name: ``profile``, a note name or file stem, or a thesis symbol.
+        memory_dir: Optional override for the memory directory.
+
+    Returns:
+        Success after the editor exits, a usage error if nothing matches, or failure if the
+        editor cannot be started or exits non-zero.
+    """
+    import shlex
+    import subprocess
+
+    from src.config.accessor import get_env_or
+    from src.memory.theses import get_thesis
+
+    store = _store(memory_dir)
+    if name == "profile":
+        path = store.profile_path
+        if not path.exists():
+            path.write_text("# About me\n\n## Rules\n\n- \n", encoding="utf-8")
+    else:
+        try:
+            note = store.find(name)
+        except ValueError as exc:
+            common.console.print(f"[red]{common.rich_escape(str(exc))}[/red]")
+            return common.EXIT_USAGE_ERROR
+        thesis = None if note else get_thesis(store, name)
+        path = note.path if note else (thesis.path if thesis else None)
+        if path is None:
+            return _not_found(name)
+    before = path.read_bytes()
+    editor = get_env_or("VISUAL", "EDITOR", "vi")
+    try:
+        code = subprocess.call([*shlex.split(editor), str(path)])
+    except OSError as exc:
+        common.console.print(f"[red]Cannot start editor {common.rich_escape(editor)}:[/red] {common.rich_escape(str(exc))}")
+        return common.EXIT_RUN_FAILED
+    if code != 0:
+        common.console.print(f"[red]Editor exited with {code}; nothing marked.[/red]")
+        return common.EXIT_RUN_FAILED
+    if name != "profile" and path.exists() and path.read_bytes() != before:
+        store.mark_user_owned(path)
+        common.console.print(f"[green]Saved[/green] {common.rich_escape(path.name)} [dim](now yours: the agent can no longer change it)[/dim]")
+    return common.EXIT_SUCCESS
+
+
+def cmd_memory_theses(*, memory_dir: common.Optional[common.Path] = None) -> int:
+    """List investment theses with their latest fixed-horizon review.
+
+    Args:
+        memory_dir: Optional override for the memory directory.
+
+    Returns:
+        Success after listing theses or reporting none.
+    """
+    from src.memory.theses import list_theses
+
+    store = _store(memory_dir)
+    theses = list_theses(store)
+    if not theses:
+        common.console.print("[dim]No theses yet. Ask the agent to record one (remember action=thesis).[/dim]")
         return common.EXIT_SUCCESS
-    common.console.print(f"[red]Failed to remove[/red] {common.rich_escape(entry.title)}")
-    return common.EXIT_RUN_FAILED
+    today = utc_today()
+    table = common.Table(title="Theses", box=common.box.SIMPLE_HEAVY, show_lines=False)
+    table.add_column("Symbol", style="bold")
+    table.add_column("Opened")
+    table.add_column("Entry")
+    table.add_column("Status")
+    table.add_column("By", style="dim")
+    table.add_column("Latest review", overflow="fold")
+    table.add_column("Due", style="yellow")
+    for t in theses:
+        due = ", ".join(f"{m}M" for m in t.due(today)) if t.status == "open" else ""
+        table.add_row(
+            t.symbol, t.opened_at.isoformat(), f"{t.entry_price} ({t.entry_as_of})", t.status, t.source,
+            common.rich_escape(t.reviews[-1]) if t.reviews else "—", due or "—",
+        )
+    common.console.print(table)
+    return common.EXIT_SUCCESS
 
 
 def cmd_init() -> int:
@@ -203,7 +303,6 @@ def cmd_init() -> int:
     default_base_url = str(selected["base_url"])
     default_model = str(selected["model"])
     key_prefix = selected["key_prefix"]
-    key_placeholder = selected["key_placeholder"]
 
     env_values: dict[str, str] = {
         "LANGCHAIN_TEMPERATURE": "0.0",
@@ -216,16 +315,20 @@ def cmd_init() -> int:
     if key_env is not None:
         while True:
             api_key = common.Prompt.ask(
-                f"Enter your {provider.capitalize()} API key",
-                default=str(key_placeholder),
+                f"Enter your {provider.capitalize()} API key (blank to cancel)",
+                default="",
                 password=True,
                 show_default=False,
             ).strip()
+            if not api_key:
+                common.console.print("[dim]Setup cancelled. No config written.[/dim]")
+                return common.EXIT_SUCCESS
             if _validate_api_key(api_key, str(key_prefix) if key_prefix is not None else None):
                 env_values[str(key_env)] = api_key
                 break
             common.console.print(
-                f"[red]That key doesn't look right.[/red] Expected it to start with [bold]{key_prefix}[/bold]."
+                "[red]Enter a valid API key.[/red]"
+                + (f" Expected prefix [bold]{key_prefix}[/bold]." if key_prefix else "")
             )
     elif get_provider_capabilities(provider).backend == "openai_codex":
         common.console.print("[dim]OpenAI Codex uses ChatGPT OAuth, not an API key.[/dim]")
@@ -233,11 +336,23 @@ def cmd_init() -> int:
     else:
         common.console.print("[dim]Ollama does not require an API key.[/dim]")
 
+    from src.providers.discovery import _validate_model_base_url
+
     env_values[base_env] = common.Prompt.ask(
         "Base URL",
         default=default_base_url,
         show_default=True,
     ).strip()
+
+    try:
+        _validate_model_base_url(env_values[base_env])
+        if get_provider_capabilities(provider).backend == "openai_codex":
+            from src.providers.openai_codex import validate_codex_base_url
+
+            validate_codex_base_url(env_values[base_env])
+    except ValueError as exc:
+        common.console.print(f"[red]{exc}[/red] No config written.")
+        return common.EXIT_USAGE_ERROR
 
     env_values["LANGCHAIN_MODEL_NAME"] = common.Prompt.ask(
         "Select default model",
@@ -280,7 +395,7 @@ def _resolve_node_and_npm() -> tuple[common.Optional[str], common.Optional[str]]
     return node, npm
 
 
-def _build_frontend_cmd(frontend_dir: common.Path) -> list[list[str]]:
+def _build_frontend_cmd() -> list[list[str]]:
     """Return the ordered list of subprocess invocations needed to build the frontend."""
     is_win = _is_windows()
     if is_win:
@@ -367,10 +482,10 @@ def cmd_setup(frontend_dir: common.Path) -> int:
     if _is_windows():
         steps = [
             [npm_path, *step[1:]] if step and step[0] == "npm" else step
-            for step in _build_frontend_cmd(frontend_dir)
+            for step in _build_frontend_cmd()
         ]
     else:
-        steps = _build_frontend_cmd(frontend_dir)
+        steps = _build_frontend_cmd()
     for step in steps:
         description = " ".join(step[:3])  # e.g. "npm install --no-audit"
         if not _run_step(description, step, frontend_dir):

@@ -33,9 +33,9 @@ export const DOCS_STRUCTURE = [
             title: "What is in 0.1.20",
             body: `
               <ul>
-                <li><strong>27 market-data sources</strong> behind one call, with a fallback chain per market. Most markets need no API key.</li>
+                <li><strong>25 market-data sources</strong> behind one call, with a fallback chain per market. Most markets need no API key.</li>
                 <li><strong>13 backtest engines</strong>: China A-shares, global equities, India, Korea, Vietnam, Taiwan, Brazil, Argentina, crypto, China futures, global futures, forex and a composite engine for cross-market portfolios, plus an options portfolio engine.</li>
-                <li><strong>92 finance skills</strong> in 9 categories, and <strong>31 swarm presets</strong> for committee-style research.</li>
+                <li><strong>87 finance skills</strong> in 9 categories, and <strong>31 swarm presets</strong> for committee-style research.</li>
                 <li><strong>Alpha Zoo</strong>: 478 alphas you can benchmark on your own universe with one command.</li>
                 <li><strong>86 MCP tools</strong> for other agents.</li>
                 <li><strong>20 broker connectors</strong>, read-only by default, plus a read-only multi-broker portfolio page.</li>
@@ -88,7 +88,7 @@ vibe-trading</code></pre>
             body: `
               <p>Ask a question in the interactive session, or run one prompt and exit:</p>
               <pre><code>vibe-trading run -p "Backtest a BTC-USDT 20/50 moving-average strategy for 2024 and summarize return and drawdown"</code></pre>
-              <p>The agent fetches the bars, writes the strategy, runs the backtest and answers with the metrics. The run's code, trades and metrics stay on disk; <code>vibe-trading --list</code> shows past runs.</p>
+              <p>The agent fetches the bars, writes the strategy, runs the backtest and answers with the metrics. The run's code, trades and metrics stay on disk; <code>vibe-trading list</code> shows past runs.</p>
             `
           },
           {
@@ -368,8 +368,8 @@ pip install -U vibe-trading-ai</code></pre>
                 <li><code>artifacts/validation.json</code>, <code>risk_xray.json</code> — validation and risk breakdown.</li>
                 <li><code>logs/</code> — engine output, kept even when a run times out.</li>
               </ul>
-              <pre><code>vibe-trading --list
-vibe-trading --show RUN_ID
+              <pre><code>vibe-trading list
+vibe-trading show RUN_ID
 vibe-trading --code RUN_ID
 vibe-trading --pine RUN_ID     # TradingView Pine Script
 vibe-trading --trace RUN_ID    # replay the agent's steps</code></pre>
@@ -383,6 +383,7 @@ vibe-trading --trace RUN_ID    # replay the agent's steps</code></pre>
                 <li><strong>Persistent memory</strong> in <code>~/.vibe-trading/memory/</code> carries preferences and findings across sessions (<code>/memory</code>, <code>vibe-trading memory</code>).</li>
                 <li><strong>Search</strong> across all past sessions with <code>/search</code>; resume one with <code>/history</code>.</li>
                 <li><strong>Goals</strong> (<code>/goal</code>) keep a longer research question, its evidence and its status across runs.</li>
+                <li><strong>Research projects</strong> keep ideas (hypotheses, strategies, factors), dated notes and the runs behind them across sessions, in <code>~/.vibe-trading/projects/</code>. In the web chat and the interactive CLI, the first research save attaches the session to its project; you can attach or detach it yourself, which pins it (<code>vibe-trading project attach</code>, <code>--project</code>). A saved record is earlier work, not evidence for a new answer, and a stored strategy is recommended only on adequate, fresh regime evidence.</li>
                 <li>Restart-safe: a run interrupted by a restart is recorded as interrupted, with the text streamed so far.</li>
               </ul>
             `
@@ -518,20 +519,20 @@ vibe-trading --trace RUN_ID    # replay the agent's steps</code></pre>
             id: "run",
             title: "Running a preset",
             body: `
-              <pre><code>vibe-trading --swarm-presets
-vibe-trading --swarm-inspect investment_committee
-vibe-trading --swarm-run investment_committee '{"topic":"BTC outlook"}'</code></pre>
-              <p>Variables are passed as one JSON object. In the interactive terminal use <code>/swarm</code>; the web UI shows each worker's progress live.</p>
+              <pre><code>vibe-trading desk presets
+vibe-trading desk inspect investment_committee
+vibe-trading desk run investment_committee '{"target":"TSLA","market":"US"}'</code></pre>
+              <p>Variables are passed as one JSON object. In the interactive terminal use <code>/desk</code>; the web UI shows each worker's progress live.</p>
             `
           },
           {
             id: "manage",
             title: "Managing runs",
             body: `
-              <pre><code>vibe-trading --swarm-list
-vibe-trading --swarm-show RUN_ID
-vibe-trading --swarm-cancel RUN_ID
-vibe-trading --swarm-retry RUN_ID --swarm-resume   # keep finished tasks</code></pre>
+              <pre><code>vibe-trading desk runs
+vibe-trading desk show RUN_ID
+vibe-trading desk cancel RUN_ID
+vibe-trading desk retry RUN_ID --resume   # keep finished tasks</code></pre>
             `
           },
           {
@@ -553,7 +554,7 @@ vibe-trading --swarm-retry RUN_ID --swarm-resume   # keep finished tasks</code><
         id: "tools/data-sources",
         title: "Data sources",
         description: "Which source serves which market, symbol formats, and how to pick a source.",
-        lead: "One get_market_data call reaches 27 sources. With source auto, each symbol is routed by its market and walks that market's fallback chain, with the sources least likely to block you first.",
+        lead: "One get_market_data call reaches 25 sources. With source auto, each symbol is routed by its market and walks that market's fallback chain, with the sources least likely to block you first.",
         sections: [
           {
             id: "providers",
@@ -579,7 +580,7 @@ vibe-trading --swarm-retry RUN_ID --swarm-resume   # keep finished tasks</code><
               <p>These sources are used only when you name them: <code>gildata</code> (requires market quotes enabled) and <code>nobitex</code> / <code>wallex</code> (Iranian Toman pairs). Set <code>MARKET_DATA_ORDER_&lt;MARKET&gt;</code>, for example <code>MARKET_DATA_ORDER_US_EQUITY</code>, to reorder a chain.</p>
               <p>The base install includes Tencent's standard-library HTTP loader and AKShare. BaoStock is an optional token-free TCP source for daily A-share bars: install it with <code>pip install --upgrade "vibe-trading-ai[ashare]"</code>, or use <code>uv tool install --force --python 3.12 "vibe-trading-ai[ashare]"</code> for a uv tool installation that previously used only the base package. Missing optional SDKs are skipped during automatic fallback.</p>
               <p>For uv tool users, <code>--force</code> rebuilds the existing tool environment. Keep previously used extras when adding <code>ashare</code>, for example <code>"vibe-trading-ai[ashare,deepseek]"</code>, and repeat any existing <code>--with</code> arguments to retain those additional dependencies.</p>
-              <p>The legacy <code>mootdx</code> loader is also explicit-only: it has been retired from automatic fallback and is not included in the base install or the <code>ashare</code> extra. Installing its SDK does not guarantee compatibility with the TDX server protocol. Prefer <code>source: "auto"</code> or an available alternative such as <code>tencent</code> or <code>baostock</code> when an Eastmoney-backed request is throttled. Startup preflight covers selected services, not every optional loader, and an installed SDK does not prove remote-service availability.</p>
+              <p>Prefer <code>source: "auto"</code> or an available alternative such as <code>tencent</code> or <code>baostock</code> when an Eastmoney-backed request is throttled. Startup preflight covers selected services, not every optional loader, and an installed SDK does not prove remote-service availability.</p>
             `
           },
           {
@@ -660,18 +661,18 @@ vibe-trading run -p "Analyze my trading behavior, extract my shadow strategy, an
             id: "library",
             title: "Library",
             body: `
-              <p>92 skills in 9 categories:</p>
+              <p>86 skills in 9 categories:</p>
               <table>
                 <thead><tr><th>Category</th><th>Skills</th></tr></thead>
                 <tbody>
-                  <tr><td>Analysis</td><td>24</td></tr>
+                  <tr><td>Analysis</td><td>22</td></tr>
                   <tr><td>Strategy</td><td>20</td></tr>
                   <tr><td>Tools</td><td>11</td></tr>
-                  <tr><td>Data sources</td><td>9</td></tr>
+                  <tr><td>Data sources</td><td>7</td></tr>
                   <tr><td>Asset classes</td><td>9</td></tr>
                   <tr><td>Flow</td><td>8</td></tr>
-                  <tr><td>Crypto</td><td>7</td></tr>
-                  <tr><td>Research</td><td>3</td></tr>
+                  <tr><td>Crypto</td><td>6</td></tr>
+                  <tr><td>Research</td><td>2</td></tr>
                   <tr><td>Risk analysis</td><td>1</td></tr>
                 </tbody>
               </table>
@@ -846,9 +847,8 @@ vibe-trading connector check</code></pre>
                   <tr><td><code>connector</code></td><td>Broker connector profiles and connections</td></tr>
                   <tr><td><code>portfolio</code></td><td>Read-only multi-broker portfolio</td></tr>
                   <tr><td><code>alpha</code></td><td>Alpha Zoo: <code>list</code>, <code>show</code>, <code>bench</code>, <code>compare</code>, <code>export-manifest</code></td></tr>
-                  <tr><td><code>hypothesis</code></td><td>Hypothesis registry: <code>list</code>, <code>show</code>, <code>invalidate</code></td></tr>
                   <tr><td><code>playbook</code></td><td>Scheduled research templates</td></tr>
-                  <tr><td><code>strategy-evidence</code></td><td>Refresh strategy evidence from backtest runs</td></tr>
+                  <tr><td><code>project</code></td><td>Research projects: <code>list</code>, <code>show</code>, <code>search</code>, <code>create</code>, <code>archive</code>, <code>note</code>, <code>link</code>, <code>refresh</code>, <code>adapt</code>, <code>scan</code>, <code>enable</code>, <code>disable</code>, <code>attach</code>, <code>detach</code></td></tr>
                 </tbody>
               </table>
             `
@@ -862,8 +862,9 @@ vibe-trading -f prompt.txt          # read the prompt from a file
 vibe-trading --json -p "prompt"     # machine-readable output
 vibe-trading --continue RUN_ID "follow-up"
 vibe-trading --upload report.pdf
-vibe-trading --list                 # runs; also --show, --code, --pine, --trace RUN_ID
+vibe-trading list                 # runs; also show, --code, --pine, --trace RUN_ID
 vibe-trading --sessions             # sessions; --session-chat SESSION_ID continues one
+vibe-trading --project PROJECT_ID -p "prompt"   # work in a research project (pinned); also with --continue / --session-chat
 vibe-trading --skills
 vibe-trading --max-iter 40 -p "prompt"</code></pre>
             `
@@ -879,7 +880,7 @@ vibe-trading --max-iter 40 -p "prompt"</code></pre>
                   <tr><td><code>/model</code></td><td>Switch provider and model</td></tr>
                   <tr><td><code>/memory</code>, <code>/history</code>, <code>/search</code></td><td>Memory, past sessions, full-text search</td></tr>
                   <tr><td><code>/goal</code></td><td>Start or inspect a research goal</td></tr>
-                  <tr><td><code>/swarm</code>, <code>/skill</code></td><td>Swarm presets, skills</td></tr>
+                  <tr><td><code>/desk</code>, <code>/skill</code></td><td>Desk presets, skills</td></tr>
                   <tr><td><code>/show</code>, <code>/pine</code>, <code>/export</code></td><td>Show a run, export Pine Script, export the session</td></tr>
                   <tr><td><code>/journal</code>, <code>/shadow</code></td><td>Trade journal, Shadow Account</td></tr>
                   <tr><td><code>/comps</code>, <code>/dcf</code>, <code>/attrib</code>, <code>/memo</code>, <code>/earnings</code>, <code>/screen</code></td><td>Institutional research</td></tr>
@@ -897,7 +898,7 @@ vibe-trading --max-iter 40 -p "prompt"</code></pre>
         id: "reference/mcp-server",
         title: "MCP server",
         description: "Give Claude Desktop, Cursor, OpenClaw and other MCP clients Vibe-Trading's tools.",
-        lead: "vibe-trading-mcp runs as a stdio subprocess of your MCP client and exposes 86 tools. Research tools work without a model key; run_swarm needs one.",
+        lead: "vibe-trading-mcp runs as a stdio subprocess of your MCP client and exposes 77 tools. Research tools work without a model key; run_desk needs one.",
         sections: [
           {
             id: "config",
@@ -922,9 +923,9 @@ vibe-trading --max-iter 40 -p "prompt"</code></pre>
                 <li><strong>Research</strong>: skills, research goals, web search, URL and document reading, file read and write.</li>
                 <li><strong>Market data</strong>: <code>get_market_data</code> and 22 fundamentals and flow tools.</li>
                 <li><strong>Analysis</strong>: backtest, factor analysis, Alpha Zoo, options, patterns, technical indicators, sentiment, order-book depth, quantlib functions, cash-flow performance.</li>
-                <li><strong>Strategies</strong>: list, query and refresh strategy evidence.</li>
+                <li><strong>Research projects</strong>: <code>project</code> searches ideas with their regime evidence and reads versioned notes; <code>project_write</code> only adapts a strategy or rebuilds its regime evidence.</li>
                 <li><strong>Brokers</strong>: <code>trading_connections</code>, <code>trading_check</code>, account, positions, orders, quotes and history — read-only.</li>
-                <li><strong>Swarms and runs</strong>: presets, <code>run_swarm</code>, status, results, retry.</li>
+                <li><strong>Desk runs</strong>: presets, <code>run_desk</code>, status, results, retry.</li>
                 <li><strong>Shadow Account</strong>: journal analysis, rule extraction, shadow backtest, report.</li>
               </ul>
               <p>Shell tools stay off on every MCP transport unless you pass <code>--enable-shell-tools</code> or set <code>VIBE_TRADING_ENABLE_SHELL_TOOLS=1</code>.</p>
@@ -948,7 +949,8 @@ vibe-trading --max-iter 40 -p "prompt"</code></pre>
                 <li><strong>Portfolio</strong> — read-only holdings across your broker connections.</li>
                 <li><strong>Alpha Zoo</strong> — browse, bench and compare alphas.</li>
                 <li><strong>Options</strong> lab and <strong>Correlation</strong> regimes.</li>
-                <li><strong>Scheduled</strong> — recurring research jobs.</li>
+                <li><strong>Projects</strong> — research projects with their ideas, regime evidence, versioned notes and linked runs.</li>
+                <li><strong>Scheduled</strong> — recurring research jobs, optionally working in a research project.</li>
                 <li><strong>Settings</strong> — model, data sources, IM channels and the API key.</li>
               </ul>
             `
@@ -965,6 +967,7 @@ vibe-trading --max-iter 40 -p "prompt"</code></pre>
             title: "IM channels",
             body: `
               <p>WebSocket, Telegram, Slack, Discord, Matrix, WhatsApp, Signal, QQ/NapCat, WeChat/WeCom, Feishu/Lark, DingTalk, Microsoft Teams, email and Mochat run the same sessions. Configure and start them from Settings → IM Channels, or with <code>vibe-trading channels status | start | stop</code>. A sender who is not on a channel's <code>allow_from</code> list gets a pairing code in a direct message and is ignored until you approve it with <code>vibe-trading channels pairing approve</code>.</p>
+              <p>An IM session attaches to a research project only when asked to. In a group chat everyone shares one session, so an attached project applies to the whole chat.</p>
             `
           },
           {
@@ -989,9 +992,11 @@ vibe-trading playbook create premarket-brief</code></pre>
                   <tr><td><code>POST /sessions/{id}/cancel</code></td><td>Stop the run in flight</td></tr>
                   <tr><td><code>GET /runs</code>, <code>GET /runs/{run_id}</code></td><td>Runs</td></tr>
                   <tr><td><code>POST /upload</code></td><td>Upload a document, data file or image</td></tr>
-                  <tr><td><code>POST /swarm/runs</code></td><td>Start a swarm run</td></tr>
+                  <tr><td><code>POST /api/desk/runs</code></td><td>Start a Desk run</td></tr>
                   <tr><td><code>POST /alpha/bench</code></td><td>Start an Alpha Zoo bench</td></tr>
                   <tr><td><code>/scheduled-runs</code></td><td>Scheduled jobs and templates</td></tr>
+                  <tr><td><code>/api/projects</code></td><td>Research projects, ideas, notes, links, evidence refresh and decay scans</td></tr>
+                  <tr><td><code>PUT /sessions/{id}/project</code></td><td>Attach (pinned) or detach a session's research project</td></tr>
                   <tr><td><code>POST /live/halt</code>, <code>POST /live/resume</code></td><td>Kill switch</td></tr>
                 </tbody>
               </table>

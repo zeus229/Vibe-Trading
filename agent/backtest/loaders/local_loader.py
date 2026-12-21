@@ -19,6 +19,7 @@ Example config::
           volume: "Volume"
         date_format: "%Y-%m-%d"
         timestamp_basis: session_date  # optional, for daily exchange date labels
+        exchange_timezone: America/New_York  # optional; intraday zone of a symbol no market rule names
 
       - symbol: "BTC-USDT"
         type: parquet
@@ -41,7 +42,13 @@ from typing import Any, Dict, List, Optional
 import pandas as pd
 import yaml
 
-from backtest.loaders.base import cached_loader_fetch, validate_date_range, validate_ohlc
+from backtest.loaders.base import (
+    cached_loader_fetch,
+    is_intraday_interval,
+    label_intraday_bars,
+    validate_date_range,
+    validate_ohlc,
+)
 from backtest.loaders.registry import register
 
 logger = logging.getLogger(__name__)
@@ -137,6 +144,8 @@ def _source_cache_identity(entry: dict[str, Any]) -> str:
     }
     if entry.get("timestamp_basis", "utc") != "utc":
         identity["timestamp_basis"] = entry["timestamp_basis"]
+    if entry.get("exchange_timezone"):
+        identity["exchange_timezone"] = entry["exchange_timezone"]
     columns = entry.get("columns")
     identity["columns"] = (
         sorted(
@@ -254,7 +263,7 @@ def _normalize_columns(
 def _read_csv(
     path: str, col_map: dict[str, str], date_fmt: str | None, timestamp_basis: str = "utc",
 ) -> pd.DataFrame | None:
-    df = pd.read_csv(path)
+    df = pd.read_csv(path, float_precision="round_trip")
     return _normalize_columns(df, col_map, date_fmt, timestamp_basis)
 
 
@@ -334,12 +343,14 @@ class DataLoader:
         Returns:
             Mapping clean_symbol -> OHLCV DataFrame.
         """
+        from backtest.engines._market_hooks import strip_local_prefix
+
         validate_date_range(start_date, end_date)
         self._ensure_config()
 
         result: Dict[str, pd.DataFrame] = {}
         for code in codes:
-            clean = code.split(":", 1)[1] if code.startswith("local:") else code
+            clean = strip_local_prefix(code)
             entry = self._source_by_symbol.get(clean)
             if entry is None:
                 logger.warning("local loader: no config entry for symbol %s", clean)
@@ -418,6 +429,26 @@ class DataLoader:
         if df is None:
             return None
 
+        spacing = df.index.to_series().diff().dropna().median() if len(df) >= 2 else None
+        if is_intraday_interval(interval) and not (pd.notna(spacing) and spacing >= pd.Timedelta(days=1)):
+            # File timestamps are UTC instants; the window is the exchange's
+            # local days. Keep a day either side, put the bars on the
+            # exchange clock (which clips exactly), then resample there so
+            # 4H bins start at local midnight like every other source's.
+            lower = pd.Timestamp(pd.Timestamp(start_date).date()) - pd.Timedelta(days=1)
+            upper = pd.Timestamp(pd.Timestamp(end_date).date()) + pd.Timedelta(days=2)
+            df = label_intraday_bars(
+                df[(df.index >= lower) & (df.index < upper)],
+                source=self.name, code=symbol, interval=interval,
+                start_date=start_date, end_date=end_date,
+                declared_timezone=entry.get("exchange_timezone"),
+            )
+            attrs = dict(df.attrs)
+            df = _resample_to_interval(df, interval, symbol)
+            df.attrs = attrs
+            return df if not df.empty else None
+        # Daily files stay session dates even under an intraday request:
+        # ``_resample_to_interval`` warns that it cannot upsample them.
         start = pd.Timestamp(start_date)
         # Include the entire end day in the configured timestamp basis.
         end = pd.Timestamp(end_date) + pd.Timedelta(days=1)

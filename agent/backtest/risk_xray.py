@@ -11,7 +11,7 @@ Conventions:
   original exposure and signed returns; only concentration is normalized by
   gross share.
 - Non-finite inputs are never trusted and non-finite outputs are never
-  emitted: every reported float passes through ``_finite`` so the result
+  emitted: every reported float passes through ``finite_float`` so the result
   survives ``json.dumps(..., allow_nan=False)``.
 - Look-ahead is structurally impossible: all statistics are computed over
   trailing returns only.
@@ -19,32 +19,20 @@ Conventions:
 
 from __future__ import annotations
 
-import json
 import math
-from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 import numpy as np
 import pandas as pd
 
+from src.utils.json_values import finite_float
+from backtest.loaders.base import bar_label
 from backtest.metrics import effective_bars_per_year
 from backtest.risk_xray_drawdowns import describe_drawdown_episodes
-from backtest.validation import _json_safe
 
 MIN_HISTORY_DAYS = 30
 PERIODS_PER_YEAR = 252
 VAR_LEVELS = (0.95, 0.99)
-
-
-def _finite(value: float | None) -> float | None:
-    """Return ``value`` when finite, else ``None`` (strict-JSON safe)."""
-    if value is None:
-        return None
-    try:
-        out = float(value)
-    except (TypeError, ValueError):
-        return None
-    return out if math.isfinite(out) else None
 
 
 def _validate_weights(
@@ -103,6 +91,7 @@ def compute_risk_xray(
     periods_per_year: int | None = PERIODS_PER_YEAR,
     var_levels: Sequence[float] = VAR_LEVELS,
     min_history: int = MIN_HISTORY_DAYS,
+    observed: pd.DataFrame | None = None,
 ) -> dict[str, Any]:
     """Compute the risk x-ray for a weighted basket.
 
@@ -116,6 +105,13 @@ def compute_risk_xray(
             ``calc_metrics``) — the runner's cross-market convention.
         var_levels: Tail levels for historical VaR / expected shortfall.
         min_history: Minimum valid bars a symbol must have to be included.
+        observed: Optional panel shaped like ``closes``, True where a symbol
+            reported a bar (even one with an unusable close). When given, dates
+            on which a kept symbol has no bar are dropped before returns are
+            taken, so a basket across calendars is measured between the dates
+            all its symbols share; a reported bar with a NaN close still breaks
+            its returns. ``None`` treats every NaN as a gap (the engine path,
+            whose closes are already aligned).
 
     Returns:
         A strict-JSON-safe dict (``json.dumps(..., allow_nan=False)`` must
@@ -169,6 +165,13 @@ def compute_risk_xray(
                 "weights renormalized over symbols that survived the history filter"
             )
 
+    if observed is not None:
+        # A date a symbol never traded is a calendar difference, not a gap:
+        # drop it so a weekend or one-market holiday does not erase the next
+        # return for the whole basket (#2514).
+        shared = observed.reindex(index=frame.index, columns=kept).eq(True)
+        frame = frame.loc[shared.all(axis=1)]
+
     aligned = frame[kept].dropna(axis=0, how="any")
     if len(aligned) < 2:
         raise ValueError(
@@ -195,8 +198,8 @@ def compute_risk_xray(
             "weights": {sym: round(float(weights[sym]), 8) for sym in kept},
             "aligned_days": int(len(aligned)),
             "return_observations": int(len(returns)),
-            "first_date": str(aligned.index[0]),
-            "last_date": str(aligned.index[-1]),
+            "first_date": bar_label(aligned.index[0]),
+            "last_date": bar_label(aligned.index[-1]),
         },
         "concentration": _concentration(w),
         "exposure": _exposure(w),
@@ -210,7 +213,7 @@ def compute_risk_xray(
             complete=len(returns) == len(aligned) - 1,
         ),
         "tail_risk": _tail_risk(port_returns, var_levels),
-        "diversification": _diversification(returns, w, port_returns, periods_per_year),
+        "diversification": _diversification(returns, w, port_returns),
         "correlation": _correlation(returns, port_returns),
         "skipped": skipped,
         "warnings": warnings,
@@ -228,20 +231,20 @@ def _concentration(w: np.ndarray) -> dict[str, Any]:
     hhi = float(np.sum(gross**2))
     order = np.argsort(gross)[::-1]
     return {
-        "hhi": _finite(hhi),
-        "effective_n": _finite(1.0 / hhi) if hhi > 0 else None,
-        "top1_weight": _finite(float(gross[order[0]])) if len(order) else None,
-        "top3_weight": _finite(float(gross[order[:3]].sum())) if len(order) else None,
+        "hhi": finite_float(hhi),
+        "effective_n": finite_float(1.0 / hhi) if hhi > 0 else None,
+        "top1_weight": finite_float(float(gross[order[0]])) if len(order) else None,
+        "top3_weight": finite_float(float(gross[order[:3]].sum())) if len(order) else None,
     }
 
 
 def _exposure(w: np.ndarray) -> dict[str, Any]:
     """Report actual gross/net exposure and the long and short sides."""
     return {
-        "gross": _finite(float(np.abs(w).sum())),
-        "net": _finite(float(w.sum())),
-        "long_weight": _finite(float(w[w > 0].sum())),
-        "short_weight": _finite(float(w[w < 0].sum())),
+        "gross": finite_float(float(np.abs(w).sum())),
+        "net": finite_float(float(w.sum())),
+        "long_weight": finite_float(float(w[w > 0].sum())),
+        "short_weight": finite_float(float(w[w < 0].sum())),
         "long_count": int(np.count_nonzero(w > 0)),
         "short_count": int(np.count_nonzero(w < 0)),
     }
@@ -258,10 +261,10 @@ def _volatility(port: pd.Series, ppy: int | None) -> dict[str, Any]:
     )
     annualize = _annualize_factor(ppy, port.index)
     return {
-        "daily_vol": _finite(vol),
-        "annualized_vol": _finite(vol * annualize) if vol is not None else None,
+        "daily_vol": finite_float(vol),
+        "annualized_vol": finite_float(vol * annualize) if vol is not None else None,
         "downside_deviation_annualized": (
-            _finite(downside_dev * annualize) if downside_dev is not None else None
+            finite_float(downside_dev * annualize) if downside_dev is not None else None
         ),
     }
 
@@ -290,7 +293,7 @@ def _risk_contributions(
 
     vol = float(port.std(ddof=1))
     annualize = _annualize_factor(ppy, port.index)
-    result["annualized_volatility"] = _finite(vol * annualize)
+    result["annualized_volatility"] = finite_float(vol * annualize)
     if vol == 0:
         result["status"] = "zero_variance"
         for row in assets:
@@ -306,8 +309,8 @@ def _risk_contributions(
     components = weights * covariance / vol
     result["status"] = "ok"
     for row, component in zip(assets, components):
-        row["risk_contribution"] = _finite(component * annualize)
-        row["contribution_pct"] = _finite(100 * component / vol)
+        row["risk_contribution"] = finite_float(component * annualize)
+        row["contribution_pct"] = finite_float(100 * component / vol)
     return result
 
 
@@ -351,9 +354,9 @@ def _drawdown(
     else:
         start_idx = pre_trough.idxmax()
     return {
-        "max_drawdown": _finite(float(dd.loc[trough_idx])),
-        "max_drawdown_start": str(start_idx),
-        "max_drawdown_trough": str(trough_idx),
+        "max_drawdown": finite_float(float(dd.loc[trough_idx])),
+        "max_drawdown_start": bar_label(start_idx),
+        "max_drawdown_trough": bar_label(trough_idx),
         "episodes": describe_drawdown_episodes(
             equity, initial_label=initial_label, complete=complete
         ),
@@ -371,14 +374,14 @@ def _tail_risk(port: pd.Series, levels: Sequence[float]) -> dict[str, Any]:
             tail = losses[losses >= var]
             es = float(tail.mean()) if len(tail) else None
         key = f"{int(round(level * 100))}"
-        out[f"var_{key}"] = _finite(var)
-        out[f"expected_shortfall_{key}"] = _finite(es)
+        out[f"var_{key}"] = finite_float(var)
+        out[f"expected_shortfall_{key}"] = finite_float(es)
     out["method"] = "historical simulation (non-parametric)"
     return out
 
 
 def _diversification(
-    returns: pd.DataFrame, w: np.ndarray, port: pd.Series, ppy: int
+    returns: pd.DataFrame, w: np.ndarray, port: pd.Series
 ) -> dict[str, Any]:
     if returns.shape[1] < 2:
         return {"diversification_ratio": None, "note": "needs at least 2 assets"}
@@ -387,7 +390,7 @@ def _diversification(
     if port_vol <= 0 or not math.isfinite(port_vol):
         return {"diversification_ratio": None, "note": "portfolio variance is zero"}
     ratio = float(np.dot(np.abs(w), asset_vols) / port_vol)
-    return {"diversification_ratio": _finite(ratio)}
+    return {"diversification_ratio": finite_float(ratio)}
 
 
 def _correlation(returns: pd.DataFrame, port: pd.Series) -> dict[str, Any]:
@@ -412,7 +415,7 @@ def _correlation(returns: pd.DataFrame, port: pd.Series) -> dict[str, Any]:
         i, j = max(pairs, key=lambda pair: abs(corr[pair[0], pair[1]]))
         max_pair = {
             "symbols": [str(returns.columns[i]), str(returns.columns[j])],
-            "corr": _finite(float(corr[i, j])),
+            "corr": finite_float(float(corr[i, j])),
         }
 
     market = returns.mean(axis=1)
@@ -423,9 +426,9 @@ def _correlation(returns: pd.DataFrame, port: pd.Series) -> dict[str, Any]:
         beta = None
 
     return {
-        "avg_pairwise_abs": _finite(avg_pairwise),
+        "avg_pairwise_abs": finite_float(avg_pairwise),
         "max_pair": max_pair,
-        "beta_to_equal_weight": _finite(beta),
+        "beta_to_equal_weight": finite_float(beta),
     }
 
 
@@ -577,18 +580,3 @@ def render_risk_xray_markdown(report: dict[str, Any]) -> str:
             lines.append(f"\n- contribution status: {contributions['status']}")
     lines.append("")
     return "\n".join(lines)
-
-
-def write_risk_xray(path: Path, report: dict[str, Any]) -> dict[str, Any]:
-    """Write the report to ``path`` as strict, RFC-8259 JSON.
-
-    Same contract as ``write_rebalance_notes``: sanitize with ``_json_safe``
-    and serialize with ``allow_nan=False``. Returns the sanitized payload.
-    """
-    safe_report = _json_safe(report)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(safe_report, indent=2, ensure_ascii=False, allow_nan=False) + "\n",
-        encoding="utf-8",
-    )
-    return safe_report

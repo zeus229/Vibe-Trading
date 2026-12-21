@@ -28,20 +28,22 @@ from src.scheduled_research.models import (
     ScheduledResearchJob,
 )
 from src.scheduled_research.store import ScheduledResearchJobStore
+from src.config.accessor import reset_env_config
 
 
 @pytest.fixture
 def store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ScheduledResearchJobStore:
     """Isolate the module-level store singleton onto a temp file."""
     isolated = ScheduledResearchJobStore(path=tmp_path / "scheduled_jobs.json")
-    monkeypatch.setattr(scheduled_routes, "_scheduled_research_store", isolated)
+    monkeypatch.setattr("src.scheduled_research.store._default_store_path", lambda: isolated.path)
     return isolated
 
 
 @pytest.fixture
 def client(store: ScheduledResearchJobStore, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     monkeypatch.delenv("API_AUTH_KEY", raising=False)
-    monkeypatch.setattr(api_server, "_API_KEY", "")
+    monkeypatch.delenv("VIBE_TRADING_API_KEY", raising=False)
+    reset_env_config()
     return TestClient(api_server.app, client=("127.0.0.1", 50000))
 
 
@@ -251,6 +253,50 @@ def test_patch_same_cadence_and_delivery_preserves_next_run_and_receipt(
     assert body["next_run_at"] == 1_900_000_000_000
     assert body["delivery_status"] == "sent"
     assert body["delivery_provider_message_id"] == "provider-1"
+
+
+@pytest.mark.parametrize(
+    ("channel", "address"),
+    [("email", "replacement@example.test"), ("discord", "123")],
+)
+def test_patch_cannot_rebind_an_unchanged_saved_target(
+    client, store, tmp_path, monkeypatch, channel, address
+):
+    from src.config.writer import update_channel_section
+
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    original = dict(channel="email", target="reader@example.test", label="Reader")
+    replacement = dict(channel=channel, target=address, label="Reader")
+    update_channel_section("delivery_targets", {"reader": original, "other": replacement})
+    job = _seed(
+        store,
+        delivery_channel="email",
+        delivery_target=original["target"],
+        delivery_target_ref="reader",
+        delivery_target_label="Reader",
+        delivery=DeliveryRecord(status=DeliveryStatus.SENT, session_id="s1", key="k1"),
+    )
+    path = f"/scheduled-runs/{job.id}"
+    # The editor resubmits the opaque reference even on a prompt-only edit.
+    form = dict(prompt="new prompt", delivery_channel="email", delivery_target=None, delivery_target_ref="reader")
+    unchanged = client.patch(path, json=form)
+    assert unchanged.status_code == 200
+    assert unchanged.json()["delivery_status"] == "sent"
+    before = store.get(job.id).to_dict()
+
+    update_channel_section("delivery_targets", {"reader": replacement})
+    conflict = client.patch(path, json={**form, "prompt": "another prompt"})
+    assert conflict.status_code == 409
+    assert "different destination" in conflict.json()["detail"]
+    assert address not in conflict.text and original["target"] not in conflict.text
+    assert store.get(job.id).to_dict() == before
+
+    changed = client.patch(path, json={"delivery_target_ref": "other"})
+    assert changed.status_code == 200
+    assert changed.json()["delivery_status"] == "none"
+    saved = store.get(job.id)
+    assert (saved.delivery_channel, saved.delivery_target) == (channel, address)
+    assert saved.delivery_revision == job.delivery_revision + 1
 
 
 def test_patch_interval_timezone_only_preserves_next_run(
@@ -698,7 +744,11 @@ def test_protected_pdf_update_persists_only_boolean_and_requires_secret(client, 
     response = client.patch(f"/scheduled-runs/{job.id}", json={"protect_pdf": True})
     assert response.status_code == 200, response.text
     assert response.json()["protect_pdf"] is True
-    persisted = store.path.read_text()
+    import sqlite3
+    from contextlib import closing
+
+    with closing(sqlite3.connect(store.path)) as db:
+        persisted = db.execute("SELECT row FROM jobs WHERE id=?", (job.id,)).fetchone()[0]
     assert '"protect_pdf": true' in persisted
     assert "pdf_password" not in persisted
     assert client.patch(f"/scheduled-runs/{job.id}", json={"delivery_format": "html"}).status_code == 422
@@ -747,3 +797,60 @@ def test_scheduled_email_dispatch_passes_only_protection_flag(monkeypatch):
         "protect_pdf": True,
     }
     assert "pdf_password" not in repr(adapter.message.metadata)
+
+
+def test_retargeting_invalidates_pending_project_write_even_if_changed_back(client, store, monkeypatch):
+    a, b = "prj_000000000001", "prj_000000000002"
+    monkeypatch.setattr(scheduled_routes, "_checked_project_target", lambda pid: pid)
+    job = _seed(store, project_id=a, project_note_id="note_000000000001",
+                delivery=DeliveryRecord(session_id="s1", project_id=a, briefing_sha256="a"*64),
+                run_history=[dict(session_id="s1", project_filing="pending", filing_retry_at=100)])
+    response = scheduled_routes._job_to_response(job)
+    assert response.revision == scheduled_routes._job_to_response(store.get(job.id)).revision
+    assert "briefing_sha256" not in response.model_dump_json()
+    for target in (b, a):
+        response = client.patch(f"/scheduled-runs/{job.id}", json={"project_id": target})
+        assert response.status_code == 200
+        saved = store.get(job.id)
+        assert saved.project_id == target and saved.project_note_id is None
+        assert saved.delivery.session_id == "s1" and saved.delivery.project_id is None
+        assert saved.run_history == [dict(session_id="s1", project_filing="cancelled")]
+
+
+@pytest.mark.parametrize("state", ["running", "sending", "paused", "pending"])
+def test_create_cannot_replace_existing_job(client, store, state):
+    job = _seed(
+        store,
+        status=JobStatus.RUNNING if state == "running" else JobStatus.PENDING,
+        paused=state == "paused",
+        delivery=DeliveryRecord(
+            status=DeliveryStatus.SENDING if state == "sending" else DeliveryStatus.NONE,
+            session_id="prior-run",
+        ),
+        run_history=[{"at": 1_700_000_000_000, "result": "completed"}],
+    )
+    before = store.get(job.id).to_dict()
+    for path, fields in [
+        ("/scheduled-runs", {"prompt": "replacement", "schedule": "60000"}),
+        ("/scheduled-runs/playbooks/premarket-brief", {}),
+    ]:
+        response = client.post(path, json={"id": job.id, **fields})
+        assert response.status_code == 409, response.text
+        assert store.get(job.id).to_dict() == before
+
+
+def test_reviewed_revision_guards_edit_and_delete(client, store):
+    job = _seed(store)
+    path = f"/scheduled-runs/{job.id}"
+    old = client.get(path).json()["revision"]
+    store.delete(job.id)
+    store.create(job)
+    for method in ("patch", "delete"):
+        kwargs = {"json": {"title": "stale"}} if method == "patch" else {}
+        assert client.request(method, path, params={"revision": old}, **kwargs).status_code == 409
+        assert store.get(job.id).title == job.title
+    current = client.get(path).json()["revision"]
+    updated = client.patch(path, params={"revision": current}, json={"title": "updated"})
+    assert updated.status_code == 200
+    assert client.delete(path, params={"revision": current}).status_code == 409
+    assert client.delete(path, params={"revision": updated.json()["revision"]}).status_code == 204

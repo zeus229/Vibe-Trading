@@ -9,6 +9,7 @@ Routes (auth via the caller-supplied ``require_auth`` /
 - ``GET  /alpha/list``                — list alphas with optional filters
 - ``GET  /alpha/{alpha_id}``          — single alpha meta + source
 - ``GET  /alpha/readiness``          — configured universe eligibility
+- ``POST /alpha/strategy``           — build and run a daily factor portfolio
 - ``POST /alpha/bench``               — kick off a background bench (returns job_id)
 - ``GET  /alpha/bench/{job_id}``      — recover a job snapshot
 - ``GET  /alpha/bench/{job_id}/stream`` — SSE: progress / result / done / error
@@ -37,7 +38,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import importlib.util
 import re
 import threading
 import time
@@ -48,6 +48,10 @@ from typing import Any, Awaitable, Callable
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
+
+from src.api._compat import _api_host
+from src.factors.cost_replay import CostScenario
+from src.factors.strategy_run import AlphaStrategyRequest, run_strategy
 
 logger = logging.getLogger(__name__)
 
@@ -118,21 +122,58 @@ _VALID_UNIVERSES = {
 # Ranking metrics for /alpha/compare — keep in sync with
 # ``src.factors.compare_runner.SORT_KEYS`` (kept local to avoid a heavy import).
 _VALID_SORTS = {"ir", "ic_mean", "ic_positive_ratio", "ic_count"}
-_BENCH_UNIVERSES = {"csi300", "sp500", "nifty100", "btc-usdt"}
+
+# Bench universes come from ``src.factors.universes``. It is imported inside
+# these helpers, not at module level: the package pulls in ``src.factors.base``
+# and pandas, which a bare import of this module should not pay for.
+
+
+def _known_bench_universe(value: str) -> str:
+    """Return ``value`` when it names a registered bench universe.
+
+    Args:
+        value: The requested universe key.
+
+    Returns:
+        The same key.
+
+    Raises:
+        ValueError: The key is not registered.
+    """
+    from src.factors.universes.registry import BENCH_UNIVERSES
+
+    if value not in BENCH_UNIVERSES:
+        raise ValueError(
+            f"unknown universe {value!r}; expected one of {sorted(BENCH_UNIVERSES)}"
+        )
+    return value
+
+
+def _reject_single_asset(universe: str) -> None:
+    """Refuse a single-asset universe with HTTP 400 before a job is queued.
+
+    Args:
+        universe: A key already validated by the request model.
+
+    Raises:
+        HTTPException: 400 when the universe has no cross-section.
+    """
+    from src.factors.universes.registry import BENCH_UNIVERSES
+
+    spec = BENCH_UNIVERSES[universe]
+    if spec.single_asset:
+        raise HTTPException(
+            status_code=400,
+            detail=f"{spec.label} is single-asset; cross-sectional IC needs at least two instruments. Choose a stock universe.",
+        )
 
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def _safe_error(exc: BaseException) -> str:
-    """Sanitised user-facing error string for unexpected exceptions.
-
-    Always returns a fixed phrase — never echoes the exception message or
-    type, both of which can include filesystem paths, credentials, or stack
-    frame snippets. Callers should ``logger.exception`` BEFORE invoking this.
-    """
-    return "internal error; see server logs"
+# Keep exception details in server logs only.
+_INTERNAL_ERROR = "internal error; see server logs"
 
 
 def _prune_old_jobs() -> None:
@@ -160,16 +201,12 @@ class BenchRequest(BaseModel):
     zoo: str = Field(..., min_length=1, max_length=64)
     request_id: str | None = Field(None, pattern=r"^[a-f0-9]{32}$")
     universe: str = Field(
-        ...,
-        min_length=1,
-        max_length=64,
-        description=(
-            "Benchmark panel: csi300, sp500, or nifty100 (NIFTY 100, NSE). "
-            "btc-usdt is single-asset and rejected."
-        ),
+        ..., min_length=1, max_length=64,
+        description="Bench universe key; GET /alpha/readiness lists them and whether each can run.",
     )
     period: str = Field(..., min_length=4, max_length=32)
     top: int = Field(20, ge=1, le=500)
+    costs: CostScenario | None = None
     alpha_id: str | None = Field(None, pattern=r"^[a-z][a-z0-9]+_[a-z0-9_]{1,64}$")
 
     @field_validator("zoo")
@@ -184,11 +221,7 @@ class BenchRequest(BaseModel):
     @field_validator("universe")
     @classmethod
     def _universe_known(cls, v: str) -> str:
-        if v not in _BENCH_UNIVERSES:
-            raise ValueError(
-                f"unknown universe {v!r}; expected one of {sorted(_BENCH_UNIVERSES)}"
-            )
-        return v
+        return _known_bench_universe(v)
 
 
 class CompareRequest(BaseModel):
@@ -197,13 +230,8 @@ class CompareRequest(BaseModel):
     alpha_ids: list[str] = Field(..., min_length=2, max_length=50)
     request_id: str | None = Field(None, pattern=r"^[a-f0-9]{32}$")
     universe: str = Field(
-        ...,
-        min_length=1,
-        max_length=64,
-        description=(
-            "Benchmark panel: csi300, sp500, or nifty100 (NIFTY 100, NSE). "
-            "btc-usdt is single-asset and rejected."
-        ),
+        ..., min_length=1, max_length=64,
+        description="Bench universe key; GET /alpha/readiness lists them and whether each can run.",
     )
     period: str = Field(..., min_length=4, max_length=32)
     sort: str = Field("ir", min_length=1, max_length=32)
@@ -227,11 +255,7 @@ class CompareRequest(BaseModel):
     @field_validator("universe")
     @classmethod
     def _universe_known(cls, v: str) -> str:
-        if v not in _BENCH_UNIVERSES:
-            raise ValueError(
-                f"unknown universe {v!r}; expected one of {sorted(_BENCH_UNIVERSES)}"
-            )
-        return v
+        return _known_bench_universe(v)
 
     @field_validator("sort")
     @classmethod
@@ -277,7 +301,7 @@ def _stage_callback(job_id: str, jobs: dict) -> Callable[[str], None]:
     return update
 
 
-def _run_bench_blocking(job_id: str, zoo: str, universe: str, period: str, top: int, alpha_id: str | None = None) -> None:
+def _run_bench_blocking(job_id: str, zoo: str, universe: str, period: str, top: int, alpha_id: str | None = None, costs: dict | None = None) -> None:
     """Synchronous bench worker (called via ``asyncio.to_thread``)."""
     from src.factors.bench_runner import run_bench  # local import: heavy deps
 
@@ -295,14 +319,15 @@ def _run_bench_blocking(job_id: str, zoo: str, universe: str, period: str, top: 
             on_progress=_make_progress_cb(job_id),
             on_stage=_stage_callback(job_id, ALPHA_BENCH_JOBS),
             only=[alpha_id] if alpha_id else None,
+            **({"costs": costs} if costs is not None else {}),
         )
-    except Exception as exc:  # noqa: BLE001 — worker must never crash the loop
+    except Exception:  # noqa: BLE001 — worker must never crash the loop
         logger.exception("alpha bench worker crashed (job=%s)", job_id)
         with _JOBS_LOCK:
             job = ALPHA_BENCH_JOBS.get(job_id)
             if job is not None:
                 job["status"] = "error"
-                job["error"] = _safe_error(exc)
+                job["error"] = _INTERNAL_ERROR
                 job["_finished_at"] = time.time()
         return
 
@@ -351,13 +376,13 @@ def _run_compare_blocking(
             on_progress=_make_progress_cb(job_id, ALPHA_COMPARE_JOBS),
             on_stage=_stage_callback(job_id, ALPHA_COMPARE_JOBS),
         )
-    except Exception as exc:  # noqa: BLE001 — worker must never crash the loop
+    except Exception:  # noqa: BLE001 — worker must never crash the loop
         logger.exception("alpha compare worker crashed (job=%s)", job_id)
         with _JOBS_LOCK:
             job = ALPHA_COMPARE_JOBS.get(job_id)
             if job is not None:
                 job["status"] = "error"
-                job["error"] = _safe_error(exc)
+                job["error"] = _INTERNAL_ERROR
                 job["_finished_at"] = time.time()
         return
 
@@ -387,6 +412,7 @@ def register_alpha_routes(
     app: FastAPI,
     require_auth: AuthDep | None = None,
     require_event_stream_auth: AuthDep | None = None,
+    require_write_auth: AuthDep | None = None,
 ) -> None:
     """Mount the alpha routes onto ``app``.
 
@@ -394,15 +420,14 @@ def register_alpha_routes(
         app: The host FastAPI app.
         require_auth: Header-auth dependency for JSON endpoints.
         require_event_stream_auth: Query-param-auth dependency for SSE endpoints.
+        require_write_auth: Write authorization for saved portfolios and project links.
 
     For backwards compatibility, when the dependency callables are not passed
     explicitly we resolve them from the host ``api_server`` module via
     ``sys.modules``. Prefer the explicit form in new call sites.
     """
     if require_auth is None or require_event_stream_auth is None:
-        import sys as _sys
-
-        host = _sys.modules.get("api_server") or _sys.modules.get("agent.api_server")
+        host = _api_host()
         if host is None:  # pragma: no cover — only triggers on weird import setups
             raise RuntimeError(
                 "register_alpha_routes: api_server module not in sys.modules; "
@@ -420,34 +445,12 @@ def register_alpha_routes(
     @app.get("/alpha/readiness", dependencies=[Depends(require_auth)])
     async def alpha_readiness():
         """Report configuration and mathematical prerequisites without network probes."""
-        from src.config.accessor import get_env_config
         from src.factors.registry import get_default_registry
+        from src.factors.universes.registry import readiness_map
 
         registry = get_default_registry()
-        configured = bool(get_env_config().data.tushare_token.strip())
-        installed = importlib.util.find_spec("tushare") is not None
         return {
-            "universes": {
-                "csi300": {
-                    "ready": configured and installed,
-                    "reason": (
-                        "tushare_ready"
-                        if configured and installed
-                        else (
-                            "tushare_token_missing"
-                            if not configured
-                            else "tushare_dependency_missing"
-                        )
-                    ),
-                },
-                "sp500": {"ready": True, "reason": "public_data"},
-                "nifty100": {
-                    "ready": True,
-                    "reason": "public_data",
-                    "description": "NIFTY 100 (NSE), current constituents; survivorship-biased. Source availability is checked at run time.",
-                },
-                "btc-usdt": {"ready": False, "reason": "single_asset"},
-            },
+            "universes": readiness_map(),
             "zoo_counts": {
                 zoo: len(registry.list(zoo=zoo)) for zoo in sorted(_VALID_ZOOS)
             },
@@ -480,13 +483,9 @@ def register_alpha_routes(
                 detail=f"unknown theme {theme!r}; expected one of {sorted(_VALID_THEMES)}",
             )
         if universe is not None:
-            _ALIAS = {
-                "csi300": "equity_cn",
-                "sp500": "equity_us",
-                "nifty100": "equity_in",
-                "btc-usdt": "crypto",
-            }
-            universe = _ALIAS.get(universe, universe)
+            from src.factors.universes.registry import metadata_aliases
+
+            universe = metadata_aliases().get(universe, universe)
         if universe is not None and universe not in _VALID_UNIVERSES:
             raise HTTPException(
                 status_code=400,
@@ -498,9 +497,9 @@ def register_alpha_routes(
         registry = get_default_registry()
         try:
             ids = registry.list(zoo=zoo, theme=theme, universe=universe)
-        except Exception as exc:  # noqa: BLE001
+        except Exception:  # noqa: BLE001
             logger.exception("registry.list failed")
-            raise HTTPException(status_code=500, detail=_safe_error(exc))
+            raise HTTPException(status_code=500, detail=_INTERNAL_ERROR)
 
         total = len(ids)
         sliced = ids[:limit]
@@ -576,6 +575,29 @@ def register_alpha_routes(
     # POST /alpha/bench
     # -----------------------------------------------------------------------
 
+    @app.post("/alpha/strategy", dependencies=[Depends(require_write_auth or require_auth)])
+    async def alpha_strategy(payload: AlphaStrategyRequest) -> dict[str, Any]:
+        """Create one sandbox run and return its immutable report reference."""
+        from src.config.accessor import get_env_config
+        from src.tools.path_utils import FileRoots
+
+        sem = _get_bench_semaphore()
+        if sem.locked():
+            raise HTTPException(429, "Alpha workers busy. Retry after the current runs finish.")
+        async with sem:
+            try:
+                result = await asyncio.to_thread(
+                    run_strategy, payload, roots=FileRoots.from_config(get_env_config().api)
+                )
+            except (ValueError, KeyError) as exc:
+                raise HTTPException(422, str(exc)) from exc
+        if result["status"] != "ok":
+            raise HTTPException(422, f"Check daily OHLCV coverage and warmup for run {result['run_id']}")
+        receipt = {k: result[k] for k in ("run_id", "report_sha256", "status")}
+        if record := result.get("bench_record"):
+            receipt["bench_record"] = {k: record[k] for k in ("status", "idea_id") if k in record}
+        return receipt
+
     @app.post(
         "/alpha/bench",
         status_code=202,
@@ -592,8 +614,7 @@ def register_alpha_routes(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=f"invalid period: {exc}")
 
-        if payload.universe == "btc-usdt":
-            raise HTTPException(status_code=400, detail="BTC-USDT is single-asset; cross-sectional IC needs at least two instruments. Choose a stock universe.")
+        _reject_single_asset(payload.universe)
         if payload.alpha_id:
             from src.factors.registry import get_default_registry
             try:
@@ -657,6 +678,7 @@ def register_alpha_routes(
                         payload.period,
                         payload.top,
                         payload.alpha_id,
+                        **({"costs": payload.costs.model_dump()} if payload.costs is not None else {}),
                     )
                 except Exception:  # noqa: BLE001 — never escape the loop
                     logger.exception("bench runner outer task crashed (job=%s)", job_id)
@@ -664,7 +686,7 @@ def register_alpha_routes(
                         job = ALPHA_BENCH_JOBS.get(job_id)
                         if job is not None and job["status"] not in ("done", "error"):
                             job["status"] = "error"
-                            job["error"] = "internal error; see server logs"
+                            job["error"] = _INTERNAL_ERROR
                             job["_finished_at"] = time.time()
 
         task = asyncio.create_task(_runner())
@@ -701,8 +723,7 @@ def register_alpha_routes(
     async def kick_off_compare(payload: CompareRequest) -> dict[str, Any]:
         """Queue a background head-to-head comparison and return a job_id."""
         from src.tools.alpha_bench_tool import _parse_period
-        if payload.universe == "btc-usdt":
-            raise HTTPException(status_code=400, detail="BTC-USDT is single-asset; cross-sectional IC needs at least two instruments. Choose a stock universe.")
+        _reject_single_asset(payload.universe)
 
         try:
             _parse_period(payload.period)
@@ -760,7 +781,7 @@ def register_alpha_routes(
                         job = ALPHA_COMPARE_JOBS.get(job_id)
                         if job is not None and job["status"] not in ("done", "error"):
                             job["status"] = "error"
-                            job["error"] = "internal error; see server logs"
+                            job["error"] = _INTERNAL_ERROR
                             job["_finished_at"] = time.time()
 
         task = asyncio.create_task(_runner())
@@ -918,10 +939,6 @@ def _result_for_wire(result: dict[str, Any]) -> dict[str, Any]:
     for k in keep:
         if k in result:
             wire[k] = result[k]
-    # bench_runner reports the skip count as ``n_skipped``; the wire contract
-    # exposes it as ``skipped``. Surface both keys to stay backward-compatible
-    # with any client that started reading ``n_skipped`` early.
     if "n_skipped" in result:
         wire["skipped"] = result["n_skipped"]
-        wire["n_skipped"] = result["n_skipped"]
     return wire

@@ -12,23 +12,27 @@ broker SDK is importable AND a broker is configured, so it trails Yahoo/yfinance
 in the ``india_equity`` fallback chain and never fires in CI / unconfigured runs.
 
 Symbol convention: project ``RELIANCE.NS`` / ``500325.BO`` → broker ``RELIANCE``
-on exchange ``NSE`` / ``BSE`` (the suffix selects the exchange; the base symbol
-is passed bare).
+and ``500325`` on ``NSE`` / ``BSE`` respectively. Dhan and Shoonya resolve equity
+identifiers against public directories. Shoonya sends native symbols for daily
+requests and exchange tokens for intraday requests, with explicit date bounds.
 
-Limitation: broker endpoints return a bounded window of *recent* bars (period +
-limit), not an arbitrary historical start. This loader requests enough bars to
-cover the window and clips to ``[start_date, end_date]``; very old ranges may
-come back short. For deep history prefer Yahoo.
+Limitation: Zerodha and Dhan endpoints return a bounded window of *recent* bars (period +
+limit), not an arbitrary historical start. This loader sizes ``limit`` from the
+interval (an NSE session holds 375 one-minute bars, 75 five-minute bars, ...)
+and the window's weekdays, capped at ``_MAX_BARS``, and clips to
+``[start_date, end_date]``. When the cap cannot reach the start, the loader
+logs a warning naming the first date it got. For deep history prefer Yahoo.
 """
 
 from __future__ import annotations
 
 import logging
+import math
 from typing import Dict, List, Optional
 
 import pandas as pd
 
-from backtest.loaders.base import validate_date_range
+from backtest.loaders.base import is_intraday_interval, label_intraday_bars, validate_date_range
 from backtest.loaders.registry import register
 
 logger = logging.getLogger(__name__)
@@ -46,6 +50,29 @@ _PERIOD_MAP = {
     "30m": "30m",
     "1m": "1m",
 }
+# Bars in one 09:15-15:30 IST NSE session (375 minutes) per broker period.
+_BARS_PER_SESSION = {"1m": 375, "5m": 75, "15m": 25, "30m": 13, "1h": 7, "1d": 1}
+# The connectors' own ceiling on one history request.
+_MAX_BARS = 2000
+# Floor so a short window still gets a little history before its start.
+_MIN_BARS = 30
+
+
+def _bar_limit(period: str, start_date: str, end_date: str) -> int:
+    """Bars to request so ``[start_date, end_date]`` is covered at ``period``.
+
+    Args:
+        period: Broker period token from ``_PERIOD_MAP``.
+        start_date: Window start, ``YYYY-MM-DD``.
+        end_date: Window end, ``YYYY-MM-DD``.
+
+    Returns:
+        Weekdays in the window (plus today's, since the endpoint counts back
+        from now) times the period's bars per session, within
+        ``[_MIN_BARS, _MAX_BARS]``.
+    """
+    sessions = len(pd.bdate_range(start_date, max(pd.Timestamp(end_date), pd.Timestamp.now().normalize())))
+    return min(max(math.ceil(sessions * _BARS_PER_SESSION[period]), _MIN_BARS), _MAX_BARS)
 
 
 def _resolve_broker():
@@ -96,21 +123,52 @@ def _base_symbol(code: str) -> str:
     return cleaned
 
 
-def _bars_to_frame(bars: list[dict], start_date: str, end_date: str) -> Optional[pd.DataFrame]:
-    """Convert the broker ``bars`` list into a clipped OHLCV frame, or ``None``."""
+def _bars_to_frame(
+    bars: list[dict],
+    start_date: str,
+    end_date: str,
+    *,
+    code: str | None = None,
+    interval: str = "1D",
+    daily_zone: str | None = None,
+) -> Optional[pd.DataFrame]:
+    """Convert the broker ``bars`` list into a clipped OHLCV frame, or ``None``.
+
+    Args:
+        bars: Broker bar dicts with ``time`` and OHLCV keys.
+        start_date: Inclusive window start.
+        end_date: Inclusive window end.
+        code: Project symbol; required for intraday bars.
+        interval: Project interval the bars were requested at.
+        daily_zone: Exchange timezone for daily epochs representing instants.
+
+    Returns:
+        Naive session dates for daily bars; for intraday bars an exchange-zone,
+        tz-aware index of bar opens (:func:`label_intraday_bars`).
+    """
     if not bars:
         return None
     frame = pd.DataFrame(bars)
     if "time" not in frame.columns:
         return None
-    # ``time`` is epoch seconds (Shoonya ssboe / Dhan candle[0]) or an ISO string.
+    intraday = is_intraday_interval(interval)
+    # ``time`` is epoch seconds (Zerodha / Dhan, or Shoonya ``ssboe``) or a
+    # Shoonya ``dd-mm-yyyy HH:MM:SS`` IST string. Epoch seconds are instants.
     ts = pd.to_numeric(frame["time"], errors="coerce")
     if ts.notna().any():
-        index = pd.to_datetime(ts, unit="s", errors="coerce")
+        if not intraday and daily_zone:
+            index = (pd.to_datetime(ts, unit="s", errors="coerce", utc=True)
+                     .dt.tz_convert(daily_zone).dt.tz_localize(None).dt.normalize())
+        else:
+            index = pd.to_datetime(ts, unit="s", errors="coerce", utc=intraday)
     else:
-        index = pd.to_datetime(frame["time"], errors="coerce")
+        index = pd.to_datetime(frame["time"], format="%d-%m-%Y %H:%M:%S", errors="coerce")
+        if index.isna().all():
+            index = pd.to_datetime(frame["time"], errors="coerce")
     frame = frame.drop(columns=["time"])
-    frame.index = pd.DatetimeIndex(index).tz_localize(None)
+    frame.index = pd.DatetimeIndex(index)
+    if not intraday:
+        frame.index = frame.index.tz_localize(None) if frame.index.tz is not None else frame.index
     frame.index.name = "trade_date"
 
     for col in _OUTPUT_COLUMNS:
@@ -118,7 +176,14 @@ def _bars_to_frame(bars: list[dict], start_date: str, end_date: str) -> Optional
             frame[col] = 0.0 if col == "volume" else pd.NA
     frame = frame[_OUTPUT_COLUMNS].apply(pd.to_numeric, errors="coerce")
     frame = frame.dropna(subset=["open", "high", "low", "close"]).sort_index()
+    frame = frame[frame.index.notna()]
 
+    if intraday:
+        frame = label_intraday_bars(
+            frame.astype(float), source="india_broker", code=code, interval=interval,
+            start_date=start_date, end_date=end_date,
+        )
+        return frame if not frame.empty else None
     lower = pd.Timestamp(start_date).normalize()
     upper = pd.Timestamp(end_date).normalize() + pd.Timedelta(days=1)
     frame = frame[(frame.index >= lower) & (frame.index < upper)]
@@ -170,35 +235,67 @@ class DataLoader:
                 interval,
             )
             return {}
-        # Request enough bars to cover the window (business days + headroom).
-        span_days = max((pd.Timestamp(end_date) - pd.Timestamp(start_date)).days, 1)
-        limit = min(max(span_days, 30), 2000)
+        # Bars, not calendar days: a month of 5-minute bars is ~1,600 (#2504).
+        limit = _bar_limit(period, start_date, end_date)
 
         result: Dict[str, pd.DataFrame] = {}
-        for code in codes:
+        if broker == "dhan":
             try:
-                envelope = sdk.get_historical_bars(
-                    _base_symbol(code),
-                    exchange=_exchange_for(code),
-                    period=period,
-                    limit=limit,
-                )
-            except TypeError:
-                # Dhan uses ``exchange_segment``; retry without the ``exchange`` kw.
+                ids = sdk.resolve_equity_ids({(_exchange_for(c), _base_symbol(c).upper()) for c in codes})
+            except Exception as exc:
+                logger.warning("Dhan security master unavailable (%s)", type(exc).__name__)
+                return {}
+        if broker == "shoonya":
+            listings = {}
+            for venue in {_exchange_for(c) for c in codes}:
+                tickers = {_base_symbol(c).upper() for c in codes if _exchange_for(c) == venue}
                 try:
+                    listings[venue] = sdk.resolve_equities(venue, tickers)
+                except Exception as exc:
+                    logger.warning("Shoonya %s directory unavailable (%s)", venue, type(exc).__name__)
+        for code in codes:
+            exchange, symbol = _exchange_for(code), _base_symbol(code)
+            try:
+                if broker == "dhan":
+                    security_id = ids.get((exchange, symbol.upper()))
+                    if not security_id:
+                        logger.warning("No unique Dhan equity ID for %s on %s", symbol, exchange)
+                        continue
                     envelope = sdk.get_historical_bars(
-                        _base_symbol(code), period=period, limit=limit
+                        symbol, security_id=security_id, exchange_segment=f"{exchange}_EQ",
+                        period=period, limit=limit,
                     )
-                except Exception as exc:  # noqa: BLE001 — one bad symbol never aborts
-                    logger.warning("%s bridge failed for %s: %s", broker, code, exc)
-                    continue
+                elif broker == "shoonya":
+                    listing = listings.get(exchange, {}).get(symbol.upper())
+                    if not listing:
+                        logger.warning("No unique Shoonya listing for %s on %s", symbol, exchange)
+                        continue
+                    key = "native_symbol" if period == "1d" else "instrument_token"
+                    envelope = sdk.get_historical_bars(
+                        listing[key], exchange=exchange, period=period, limit=limit,
+                        start_date=start_date, end_date=end_date,
+                    )
+                else:
+                    envelope = sdk.get_historical_bars(symbol, exchange=exchange, period=period, limit=limit)
             except Exception as exc:  # noqa: BLE001
                 logger.warning("%s bridge failed for %s: %s", broker, code, exc)
                 continue
 
             if not isinstance(envelope, dict) or str(envelope.get("status", "")).lower() != "ok":
                 continue
-            frame = _bars_to_frame(envelope.get("bars", []), start_date, end_date)
+            bars = envelope.get("bars", [])
+            frame = _bars_to_frame(
+                bars, start_date, end_date, code=code, interval=interval,
+                daily_zone="Asia/Kolkata" if broker in ("dhan", "shoonya") else None,
+            )
             if frame is not None and not frame.empty:
+                if limit == _MAX_BARS and isinstance(bars, list) and len(bars) >= _MAX_BARS:
+                    first = frame.index[0]
+                    if first.date() > pd.Timestamp(start_date).date():
+                        logger.warning(
+                            "%s bridge: %s %s history is capped at %d bars and starts %s, "
+                            "after the requested %s; use Yahoo for the earlier bars",
+                            broker, code, period, _MAX_BARS, first, start_date,
+                        )
                 result[code] = frame
         return result

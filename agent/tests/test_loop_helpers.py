@@ -21,10 +21,10 @@ from src.session.compaction_ops import KEEP_RECENT, COLLAPSE_PRESERVE_RECENT, CO
 from src.session.context_budget import estimate_tokens
 from src.product.tool_results import _is_tool_success, _archive_backtest_result
 from src.tools._arguments import normalize_tool_run_dir
-from src.agent.tuning import _token_threshold, _llm_timeout_seconds, _stall_timeout_seconds
+from src.agent.tuning import _llm_timeout_seconds, _stall_timeout_seconds
 
 
-MICROCOMPACT_THRESHOLD = int(_token_threshold() * 0.5)
+MICROCOMPACT_THRESHOLD = 20_000  # Synthetic boundary for the helper tests only.
 
 def _apply_microcompact_gate(messages: list, called_ok: set | None = None) -> None:
     """Mirror AgentRuntime layer-1 gate (``loop.py`` ~572-573)."""
@@ -303,6 +303,45 @@ class TestContextCollapse:
         _context_collapse(messages)
 
         assert messages[1]["content"] == handoff
+
+    def test_preserves_the_handoff_layer_three_writes(self, tmp_path: Path) -> None:
+        """Layer 2 must recognise the heading layer 3 actually emits (#2558)."""
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        from src.agent.runtime import AgentRuntime
+        from src.agent.tools import ToolRegistry
+        from src.kernel.contracts import LLMResponse
+        from tests.recording_helpers import recorder_at
+
+        fields = "ARTIFACT runs/r7/metrics.csv | units: USD thousands | period FY2025Q3"
+        summary = "a" * 3000 + fields + "b" * 3000
+        llm = SimpleNamespace(
+            model_name="offline-test",
+            chat=Mock(return_value=LLMResponse(content=summary)),
+            stream_chat=Mock(),
+        )
+        agent = AgentRuntime(
+            registry=ToolRegistry(policy=ToolPolicy.from_config(get_env_config())), llm=llm,
+        )
+        agent.memory.run_dir = str(tmp_path)
+        messages = [{"role": "system", "content": "sys"}]
+        messages.extend({"role": "user", "content": f"turn {i} " + "x" * 30_000} for i in range(4))
+        trace = recorder_at(tmp_path)
+        try:
+            agent._context_compactor.auto_compact(messages, tmp_path, trace, iteration=1)
+        finally:
+            trace.close()
+        handoff = next(m["content"] for m in messages if fields in str(m.get("content")))
+        messages.extend(
+            {"role": "user", "content": f"later {i} " + ("z" * (COLLAPSE_TEXT_MIN + 500))}
+            for i in range(COLLAPSE_PRESERVE_RECENT + 2)
+        )
+
+        _context_collapse(messages)
+
+        assert any(m.get("content") == handoff for m in messages)
+        assert "collapsed" in messages[-COLLAPSE_PRESERVE_RECENT - 1]["content"]
 
 
 # ---------------------------------------------------------------------------

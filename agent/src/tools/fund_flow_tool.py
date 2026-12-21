@@ -19,15 +19,17 @@ Markets: A-share (``.SH`` / ``.SZ`` / ``.BJ``), Hong Kong (``.HK``) and US
 
 from __future__ import annotations
 
-import json
+
 import logging
 import math
 from typing import Any
 
 from backtest.loaders.eastmoney_client import get_json, resolve_secid
+from src.tools.tool_errors import tool_error as _error
 from src.data_gateway.reads import public_data_read
 from src.agent.tools import BaseTool
 from src.tools import tushare_fallbacks
+from src.utils.json_values import dump_market_result
 
 logger = logging.getLogger(__name__)
 
@@ -50,18 +52,6 @@ _BUCKETS = ("main", "small", "medium", "large", "super_large")
 _MAX_DAYS = 250
 _MAX_ROWS_PER_SYMBOL = 250
 _VALID_PERIODS = ("min", "daily")
-
-
-def _error(message: str) -> str:
-    """Build the failure envelope as a JSON string.
-
-    Args:
-        message: Human-readable error description.
-
-    Returns:
-        A ``{"ok": false, "error": ...}`` JSON string.
-    """
-    return json.dumps({"ok": False, "error": message}, ensure_ascii=False)
 
 
 def _parse_flow_row(raw: str) -> dict[str, Any] | None:
@@ -176,17 +166,18 @@ class FundFlowTool(BaseTool):
 
     name = "get_fund_flow"
     description = (
-        "PER-STOCK order-level net inflow for a GIVEN symbol: for each requested "
-        "ticker, the main / super-large / large / medium / small-order net inflow "
-        "(in CNY), as daily history or the current session's per-minute line. Use "
-        "this for one or more named stocks to gauge whether large/main-force money "
-        "is flowing into or out of that specific symbol. NOT market-wide aggregate "
-        "flow (for Stock-Connect 北向 use get_northbound_flow). Markets: A-share "
+        "Fetch per-stock order-level net inflow for named symbols: for each ticker, the "
+        "main / super-large / large / medium / small-order net inflow (in CNY), as daily "
+        "history or the current session's per-minute line. Use it to gauge whether "
+        "large/main-force money is flowing into or out of that specific symbol. NOT "
+        "market-wide aggregate flow (for northbound Stock-Connect flow use "
+        "get_northbound_flow). Markets: A-share "
         "(.SH/.SZ/.BJ), Hong Kong (.HK) and US (.US). Daily A-share fallback uses "
         "TUSHARE_TOKEN; source and methodology are labelled per symbol. Missing "
         "buckets remain null, not zero. Example: "
         '{"codes": ["600519.SH", "00700.HK"], "period": "daily", "days": 30}.'
     )
+    catalog_summary = "Get per-stock main/large/medium/small-order net inflow; for market-wide Stock Connect flow use get_northbound_flow."
     parameters = {
         "type": "object",
         "properties": {
@@ -266,4 +257,4 @@ class FundFlowTool(BaseTool):
             "buckets": list(_BUCKETS),
             "data": results,
         }
-        return json.dumps(envelope, ensure_ascii=False)
+        return dump_market_result(envelope)

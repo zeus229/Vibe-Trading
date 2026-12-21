@@ -22,14 +22,6 @@ LIVE_BROKER_URL_HOST_SUFFIX_TO_KEY: dict[str, str] = {
     "scalable.capital": "scalable",
 }
 
-# Live-broker URL host suffixes. Detecting a live broker by config key alone is
-# bypassable: a Robinhood agentic URL placed under any other key (e.g. ``rh``)
-# would otherwise dodge BOTH the wildcard rejection AND the classification gate,
-# exposing ``place_order`` ungated. So a server whose ``url`` host matches one
-# of these suffixes is treated as a live broker regardless of its config key.
-# The name-key path (``LIVE_BROKER_SERVER_KEYS``) stays as a fallback for stdio
-# / non-URL live channels and for keys that intentionally name a known broker.
-LIVE_BROKER_URL_HOST_SUFFIXES: tuple[str, ...] = tuple(LIVE_BROKER_URL_HOST_SUFFIX_TO_KEY)
 
 # IBKR's official MCP endpoint does not publish stable tool names until after
 # OAuth. To support a first-run read-only probe, we allow a wildcard only when
@@ -405,6 +397,10 @@ class MCPServerConfig(ConfigBase):
     tool_timeout: float = Field(default=30.0, ge=0.1)
     init_timeout: float | None = Field(default=None, ge=0.1)
     enabled_tools: list[str] = Field(default_factory=lambda: ["*"])
+    # Operator-declared read-only tools (exact remote names, or "*"), for servers
+    # that do not send readOnlyHint. A tool named like an order action stays an
+    # order tool, and live broker servers never reach the generic wrappers.
+    readonly_tools: list[str] = Field(default_factory=list)
 
     def resolved_transport(self) -> Literal["stdio", "sse", "streamableHttp"]:
         """Resolve the effective transport from explicit type or implied fields."""
@@ -470,6 +466,7 @@ class MCPServerConfigOverride(ConfigBase):
     tool_timeout: float | None = Field(default=None, ge=0.1)
     init_timeout: float | None = Field(default=None, ge=0.1)
     enabled_tools: list[str] | None = None
+    readonly_tools: list[str] | None = None
 
 
 class DeliveryTargetConfig(ConfigBase):
@@ -479,6 +476,7 @@ class DeliveryTargetConfig(ConfigBase):
     channel: str = Field(min_length=1, max_length=64)
     target: str = Field(min_length=1, max_length=512)
     enabled: bool = True
+    send_only: bool = False
 
 
 class ChannelsConfig(ConfigBase):

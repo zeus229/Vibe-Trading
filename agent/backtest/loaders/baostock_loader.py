@@ -193,6 +193,7 @@ def _baostock_socket_guard(timeout: float):
 def _guard_transport(timeout, lock_timeout):
     import baostock
     from .base import source_deadline
+    from .baostock_output import sdk_output
 
     if not _BAOSTOCK_LOCK.acquire(timeout=lock_timeout):
         logger.warning("baostock session busy; falling back")
@@ -214,7 +215,8 @@ def _guard_transport(timeout, lock_timeout):
     socketutil.send_msg = lambda msg: _bounded_send_msg(msg, budget())
     socketutil.SocketUtil.connect = lambda util, api_key="0": _connect_with_timeout(util, budget(), api_key)
     try:
-        yield True
+        with sdk_output():
+            yield True
     finally:
         try:
             current_socket = getattr(context, "default_socket", None)
@@ -241,7 +243,7 @@ class DataLoader:
     markets = {"a_share"}
     # BaoStock natively reports volume in single shares; fetch() normalizes
     # to board lots — the A-share canonical unit shared by tencent/eastmoney/
-    # akshare/mootdx/tushare (HKUDS/Vibe-Trading#1062).
+    # akshare/tushare (HKUDS/Vibe-Trading#1062).
     volume_units = {"a_share": "lots"}
     # ``fetch(..., adjustment="raw")`` requests adjustflag="3" (不复权).
     raw_markets = frozenset({"a_share"})
