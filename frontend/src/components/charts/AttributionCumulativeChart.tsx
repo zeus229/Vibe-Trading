@@ -1,7 +1,8 @@
+import { attributionAxes } from "./attributionAxes";
 import { useRef } from "react";
 import i18n from "@/i18n";
 import type { AttributionCumulativePoint } from "@/lib/api";
-import { getChartTheme } from "@/lib/chart-theme";
+import { crosshairTooltip, getChartTheme } from "@/lib/chart-theme";
 import { getPnlColors } from "@/lib/pnl-colors";
 import { useChartLifecycle } from "@/hooks/useChartLifecycle";
 import { escapeHtml } from "@/lib/escapeHtml";
@@ -26,11 +27,7 @@ export function AttributionCumulativeChart({ data, height = 300 }: Props) {
     return {
       backgroundColor: "transparent",
       tooltip: {
-        trigger: "axis",
-        axisPointer: { type: "cross" },
-        backgroundColor: t.tooltipBg,
-        borderColor: t.tooltipBorder,
-        textStyle: { color: t.tooltipText, fontSize: 11 },
+        ...crosshairTooltip(t),
         formatter: (raw: unknown) => {
           const params = raw as Array<{ dataIndex?: number }>;
           if (!Array.isArray(params) || !params.length) return "";
@@ -43,28 +40,7 @@ export function AttributionCumulativeChart({ data, height = 300 }: Props) {
             + `<br/>${activeLabel}: <b>${pct(point.active)}</b>`;
         },
       },
-      legend: {
-        data: [portfolioLabel, benchmarkLabel, activeLabel],
-        textStyle: { color: t.textColor, fontSize: 11 },
-        right: 60,
-        top: 4,
-      },
-      toolbox: {
-        feature: {
-          saveAsImage: { title: "Save" },
-          restore: { title: "Reset" },
-        },
-        right: 8,
-        top: 0,
-        iconStyle: { borderColor: t.textColor },
-      },
-      grid: { left: 8, right: 8, top: 36, bottom: 8, containLabel: true },
-      xAxis: {
-        type: "category",
-        data: dates,
-        axisLine: { lineStyle: { color: t.axisColor } },
-        axisLabel: { color: t.textColor, fontSize: 10 },
-      },
+      ...attributionAxes(t, dates, [portfolioLabel, benchmarkLabel, activeLabel]),
       yAxis: {
         type: "value",
         splitLine: { lineStyle: { color: t.gridColor } },

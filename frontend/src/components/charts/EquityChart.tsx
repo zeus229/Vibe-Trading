@@ -1,11 +1,12 @@
 import { useRef } from "react";
 import i18n from "@/i18n";
 import type { EquityPoint } from "@/lib/api";
-import { getChartTheme } from "@/lib/chart-theme";
+import { chartLegendAndToolbox, crosshairTooltip, getChartTheme } from "@/lib/chart-theme";
 import { abbreviateNum } from "@/lib/formatters";
 import { escapeHtml } from "@/lib/escapeHtml";
 import { useChartLifecycle } from "@/hooks/useChartLifecycle";
 import type { DrawdownZone } from "@/lib/tearsheet";
+import { formatBarTime, useBarTimeMode } from "@/lib/barTime";
 
 interface Props {
   data: EquityPoint[];
@@ -15,9 +16,11 @@ interface Props {
 
 export function EquityChart({ data, height = 300, drawdownZones }: Props) {
   const ref = useRef<HTMLDivElement>(null);
+  const timeMode = useBarTimeMode();
 
   useChartLifecycle(ref, () => {
     const t = getChartTheme();
+    const barLabel = (value: string) => formatBarTime(String(value), timeMode);
     const zones = drawdownZones ?? [];
 
     const dates = data.map((d) => d.time);
@@ -28,15 +31,11 @@ export function EquityChart({ data, height = 300, drawdownZones }: Props) {
     return {
       backgroundColor: "transparent",
       tooltip: {
-        trigger: "axis",
-        axisPointer: { type: "cross" },
-        backgroundColor: t.tooltipBg,
-        borderColor: t.tooltipBorder,
-        textStyle: { color: t.tooltipText, fontSize: 11 },
+        ...crosshairTooltip(t),
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         formatter: (params: any) => {
           if (!Array.isArray(params) || !params.length) return "";
-          let html = `<b>${escapeHtml(String(params[0].axisValue))}</b>`;
+          let html = `<b>${escapeHtml(barLabel(params[0].axisValue))}</b>`;
           for (const p of params) {
             const val = p.seriesName === "Drawdown%"
               ? `${p.value}%`
@@ -46,22 +45,14 @@ export function EquityChart({ data, height = 300, drawdownZones }: Props) {
           return html;
         },
       },
-      toolbox: {
-        feature: {
-          saveAsImage: { title: "Save" },
-          restore: { title: "Reset" },
-        },
-        right: 8, top: 0,
-        iconStyle: { borderColor: t.textColor },
-      },
-      legend: { data: ["Equity", "Drawdown%"], textStyle: { color: t.textColor, fontSize: 11 }, right: 60, top: 4 },
+      ...chartLegendAndToolbox(t, ["Equity", "Drawdown%"]),
       grid: [
         { left: 8, right: 8, top: 36, height: "56%", containLabel: true },
         { left: 8, right: 8, top: "68%", height: "20%", containLabel: true },
       ],
       xAxis: [
-        { type: "category", data: dates, gridIndex: 0, axisLine: { lineStyle: { color: t.axisColor } }, axisLabel: { color: t.textColor, fontSize: 10 } },
-        { type: "category", data: dates, gridIndex: 1, axisLine: { lineStyle: { color: t.axisColor } }, axisLabel: { show: false } },
+        { type: "category", data: dates, gridIndex: 0, axisLine: { lineStyle: { color: t.axisColor } }, axisLabel: { color: t.textColor, fontSize: 10, formatter: barLabel }, axisPointer: { label: { formatter: (p: { value: string }) => barLabel(p.value) } } },
+        { type: "category", data: dates, gridIndex: 1, axisLine: { lineStyle: { color: t.axisColor } }, axisLabel: { show: false }, axisPointer: { label: { formatter: (p: { value: string }) => barLabel(p.value) } } },
       ],
       yAxis: [
         {
@@ -111,7 +102,7 @@ export function EquityChart({ data, height = 300, drawdownZones }: Props) {
         },
       ],
     };
-  }, [data, drawdownZones]);
+  }, [data, drawdownZones, timeMode]);
 
   if (data.length === 0) {
     return <div className="text-muted-foreground text-sm p-4">{i18n.t("charts.noEquityData")}</div>;
