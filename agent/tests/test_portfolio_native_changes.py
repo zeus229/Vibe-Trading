@@ -116,3 +116,35 @@ def test_account_comparison_shows_an_unreconciled_native_account_as_an_error(tmp
     snapshot["accounts"][0]["total_native"] = 1401.0
     row = account_overview(snapshot)["accounts"][0]
     assert (row["status"], row["currency"], row["nav"], row["invested"]) == ("error", "ARS", None, None)
+
+
+def test_every_entry_point_accepts_the_native_currency_and_still_refuses_others(tmp_path, monkeypatch, capsys):
+    import argparse
+    import json
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from cli.commands import portfolio_parser
+    from src.api import portfolio_routes
+    from src.portfolio.native_changes import is_change_currency
+
+    ledger, before, after = _pair(tmp_path, monkeypatch, "CLP")
+    assert is_change_currency("CLP") and is_change_currency("USD")
+    assert not any(map(is_change_currency, ("clp", "XYZ", "", None, 1)))
+
+    monkeypatch.setattr(portfolio_routes, "PortfolioService", lambda **kwargs: ledger.service)
+    app = FastAPI()
+    app.dependency_overrides[portfolio_routes.require_auth] = lambda: None
+    portfolio_routes.register_portfolio_routes(app)
+    client = TestClient(app)
+    params = {"snapshot_id": after["snapshot_id"], "baseline_id": before["snapshot_id"]}
+    assert client.get("/api/portfolio/changes", params={**params, "currency": "CLP"}).json()["valuation_basis"] == "native"
+    assert client.get("/api/portfolio/changes", params={**params, "currency": "XYZ"}).status_code == 422
+
+    parser = argparse.ArgumentParser()
+    portfolio_parser.register(parser.add_subparsers(dest="command"))
+    assert parser.parse_args(["portfolio", "changes", "--currency", "clp"]).currency == "CLP"
+    with pytest.raises(SystemExit):
+        parser.parse_args(["portfolio", "changes", "--currency", "XYZ"])
+    capsys.readouterr()

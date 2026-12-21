@@ -431,7 +431,9 @@ def register_portfolio_routes(app: FastAPI) -> None:
         baseline_id: str | None = Query(None, min_length=1),
         currency: str = Query("USD"),
     ):
-        if currency not in DISPLAY_RATE_CURRENCIES:
+        from src.portfolio.native_changes import is_change_currency
+
+        if not is_change_currency(currency):
             raise HTTPException(status_code=422, detail="Unsupported display currency")
         return service().changes(snapshot_id, baseline_id, currency=currency)
 

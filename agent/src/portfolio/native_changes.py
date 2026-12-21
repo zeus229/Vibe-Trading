@@ -15,10 +15,21 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from src.portfolio.changes import _scope, _side, native_receipt_matches
+from src.portfolio.fx import DISPLAY_RATE_CURRENCIES
 from src.portfolio.imports import aware_time
+from src.portfolio.iso4217 import is_iso_currency
 from src.portfolio.native_book import holding_id
 
 _ZERO = Decimal(0)
+
+
+def is_change_currency(code: object) -> bool:
+    """Accept a rate-backed reporting currency or any current ISO code for a native portfolio.
+
+    Native snapshots compare only in their own currency; ``explain_native_changes``
+    and ``explain_changes`` return ``missing_fx`` for anything they cannot reproduce.
+    """
+    return isinstance(code, str) and (code in DISPLAY_RATE_CURRENCIES or (code.isupper() and is_iso_currency(code)))
 _DRIVERS = ("price", "fx", "inventory")
 
 
