@@ -21,12 +21,13 @@ import json
 import pandas as pd
 import pytest
 
-from src.tools.paper_trade import engine, state_hash
-from src.tools.paper_trade.data import fetch_market_data
-from src.tools.paper_trade.schema import (
-    CANCELED_REASON_CODE, REASON_CODES, load_contract_schema, parse_request, validate_payload,
+from src.paper.matching import engine, state_hash
+from src.paper.matching.data import fetch_market_data
+from tests.paper_contracts import validate_payload, load_contract_schema
+from src.paper.matching.schema import (
+    CANCELED_REASON_CODE, REASON_CODES, parse_request,
 )
-from src.tools.paper_trade.tool import run_paper_trade_step
+from src.paper.matching.simulation import simulate
 
 _DAY = "2026-10-20"
 _PREV = "2026-10-19"
@@ -521,8 +522,8 @@ def test_price_limit_cancellation_reaches_the_wire_and_replays_identically():
     }
     kwargs = {"loader": loader, "ch_client": FakeChClient(),
               "calendar_client": FakeCalendarClient(frozenset({_DAY})), "limits_client": None}
-    first = run_paper_trade_step(payload, **kwargs)
-    assert first == run_paper_trade_step(payload, **kwargs)
+    first = simulate(payload, **kwargs)
+    assert first == simulate(payload, **kwargs)
     result = json.loads(first)
     assert validate_payload(result, load_contract_schema(version="pt-v1.2")) == []
     assert result["schema_version"] == "pt-v1.2"

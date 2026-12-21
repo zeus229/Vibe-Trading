@@ -122,7 +122,7 @@ def test_tool_execute_includes_daily_contributors(monkeypatch):
     context = _context(positions, daily_change_pct=0.1)
     monkeypatch.setattr(
         "src.tools.portfolio_tool.PortfolioService",
-        lambda: type("_S", (), {"analysis_context": staticmethod(lambda: context)})(),
+        lambda: type("_S", (), {"analysis_context": staticmethod(lambda snapshot_id=None: context)})(),
     )
     result = json.loads(PortfolioSummaryTool().execute())
     assert result["status"] == "ok"

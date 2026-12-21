@@ -40,9 +40,9 @@ import pandas as pd
 import pytest
 
 from src.config.paths import get_runtime_root
-from src.tools.paper_trade import engine, strategy_exec
-from src.tools.paper_trade.data import fetch_market_data
-from src.tools.paper_trade.schema import parse_request
+from src.paper.matching import engine, strategy_exec
+from src.paper.matching.data import fetch_market_data
+from src.paper.matching.schema import parse_request
 
 _FIXTURES = Path(__file__).parent / "fixtures" / "paper_trade"
 _SPLIT_FIXTURE = _FIXTURES / "market" / "synthetic_split_4to1.json"
@@ -648,3 +648,23 @@ class SignalEngine:
     assert [(fill.trade_date, fill.side, fill.qty) for fill in outcome.fills] == [
         ("2026-02-05", "buy", 10), ("2026-02-06", "sell", 10)]
     assert outcome.end_state.positions == ()
+
+
+def test_multiday_orders_do_not_inherit_class_or_module_state():
+    source = '''seen = []
+class SignalEngine:
+    count = 0
+    def generate_signals(self, ctx, trade_date, calls=[]):
+        seen.append(1)
+        calls.append(1)
+        SignalEngine.count += 1
+        size = len(seen) + len(calls) + SignalEngine.count
+        return [{"symbol": "SYNTH-4TO1", "side": "buy", "qty": size}]
+'''
+    path = _install_strategy("restart_safe.py", source)
+    outcome = strategy_exec.run_strategy_path(
+        request=_request(path, from_date="2026-02-05", to_date="2026-02-09"),
+        market_data=_fetch("2026-02-05", "2026-02-09"))
+    assert outcome.error is None
+    assert [f.qty for f in outcome.fills] == [3, 3, 3]
+    assert outcome.end_state.positions[0].qty == 9

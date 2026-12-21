@@ -158,7 +158,7 @@ def test_default_and_explicit_extended_preserve_legacy_payload(monkeypatch):
     }
     monkeypatch.setattr(
         "src.tools.portfolio_tool.PortfolioService",
-        lambda: type("Service", (), {"analysis_context": lambda self: deepcopy(context)})(),
+        lambda: type("Service", (), {"analysis_context": lambda self, snapshot_id=None: deepcopy(context)})(),
     )
     expected = json.dumps({"status": "ok", "context": _reorder_for_truncation_safety(context)}, ensure_ascii=False)
     assert PortfolioSummaryTool().execute() == expected

@@ -31,6 +31,7 @@ code count moves, which is what this file is for.
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import functools
 import importlib
@@ -122,19 +123,26 @@ def _bundled_skill_count() -> int:
     return len(loader.skills)
 
 
+@functools.lru_cache(maxsize=1)
 def _engine_count() -> int:
-    """Count market backtest engines.
+    """Count distinct engines constructed by the market router.
 
-    ``options_portfolio`` is counted separately by the README ("9 engines +
-    options portfolio"), and the shared bases are not engines.
+    Strategy recipes can share the engines directory. Only the market
+    factory selects execution engines, including the composite.
 
     Returns:
         Number of market engines.
     """
-    excluded = {"__init__", "base", "futures_base", "_market_hooks", "options_portfolio"}
-    return len(
-        [p for p in (AGENT_DIR / "backtest" / "engines").glob("*.py") if p.stem not in excluded]
-    )
+    engines = set()
+    for file, factory in (("runner.py", "_select_market_engine"), ("engines/composite.py", "_build_rule_engines")):
+        tree = ast.parse((AGENT_DIR / "backtest" / file).read_text(encoding="utf-8"))
+        router = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == factory)
+        engines.update(
+            n.func.id for n in ast.walk(router)
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id.endswith("Engine")
+        )
+    assert "CompositeEngine" in engines
+    return len(engines)
 
 
 def _quantlib_export_count() -> int:
@@ -200,7 +208,7 @@ def _counts() -> dict[str, int]:
     return {
         "skills": _bundled_skill_count(),
         "brokers": EXPECTED_BROKERS,
-        "presets": len(list((AGENT_DIR / "src" / "swarm" / "presets").glob("*.yaml"))),
+        "presets": len(list((AGENT_DIR / "src" / "desk" / "templates").glob("*.yaml"))),
         "alphas": len([p for p in (AGENT_DIR / "src" / "factors" / "zoo").rglob("*.py")
                        if p.stem != "__init__"]),
         "engines": _engine_count(),
@@ -397,8 +405,8 @@ def test_the_slash_table_is_the_router(name: str) -> None:
     # Scoped to the TUI table: the IM-channels section further down has its own
     # slash table (``/new``, ``/pairing list``) for a different command set.
     lines = _read(name).splitlines()
-    first = next(i for i, l in enumerate(lines) if l.startswith("| `/help`"))
-    last = next(i for i, l in enumerate(lines) if l.startswith("| `/quit`"))
+    first = next(i for i, line in enumerate(lines) if line.startswith("| `/help`"))
+    last = next(i for i, line in enumerate(lines) if line.startswith("| `/quit`"))
     rows = [line.split("`")[1].lstrip("/") for line in lines[first:last + 1]]
     expected = [command.name for command in SLASH_COMMANDS]
 
@@ -667,7 +675,7 @@ def test_every_registered_source_appears_in_the_data_sources_table(readme: str) 
     from backtest.loaders.registry import LOADER_REGISTRY, _ensure_registered
 
     _ensure_registered()
-    rows = [l for l in _read(readme).splitlines() if l.startswith("| `")]
+    rows = [line for line in _read(readme).splitlines() if line.startswith("| `")]
     table = " ".join(rows)
     missing = sorted(n for n in LOADER_REGISTRY if f"`{n}`" not in table)
     assert not missing, f"{readme}: sources missing from the Data Sources table: {missing}"

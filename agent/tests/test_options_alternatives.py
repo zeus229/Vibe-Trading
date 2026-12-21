@@ -4,7 +4,7 @@ from src.tools.path_utils import FileRoots
 
 
 from src.product.tool_policy import ToolPolicy
-from src.config.accessor import get_env_config
+from src.config.accessor import get_env_config, reset_env_config
 
 
 import asyncio
@@ -62,9 +62,11 @@ def test_joint_results_match_independent_cap_floor_cost_arithmetic(entry, fee):
         assert row["relation"] == "higher"
     # Same financial implementation as separate calls, including full curves.
     for legs, observed in [(A, output), (B, output["alternatives"][0])]:
-        single = json.loads(OptionsPayoffTool().execute(**{**params, "legs": legs, "alternatives": []}))
+        single = json.loads(OptionsPayoffTool().execute(**{
+            **params, "legs": legs, "alternatives": [], "spot_min": 75, "spot_max": 315,
+        }))
         for key in ("summary", "expiry_curve", "calculation_basis", "scenario_grid"):
-            assert observed[key] == single[key]
+            assert {k: v for k, v in observed[key].items() if k != "delta_to_baseline"} == single[key]
 
 
 def test_reordering_and_equal_strategies_do_not_change_label_meaning():
@@ -92,6 +94,7 @@ def test_no_stock_denominator_and_unbounded_values_are_not_zero():
     params["underlying_qty"] = 0
     output = json.loads(OptionsPayoffTool().execute(**params))
     assert output["comparisons"][0]["status"] == "unavailable"
+    assert output["comparisons"][0]["reason_code"] == "no_stock_notional"
     params = request()
     params["alternatives"] = [{"label": "uncapped", "legs": [A[0]]}]
     output = json.loads(OptionsPayoffTool().execute(**params))
@@ -133,8 +136,9 @@ def test_http_and_mcp_use_the_same_single_call_comparison(monkeypatch):
     import mcp_server
     from fastapi.testclient import TestClient
 
-    monkeypatch.setattr(api_server, "_API_KEY", "")
     monkeypatch.delenv("API_AUTH_KEY", raising=False)
+    monkeypatch.delenv("VIBE_TRADING_API_KEY", raising=False)
+    reset_env_config()
     expected = json.loads(OptionsPayoffTool().execute(**request()))["comparisons"]
     client = TestClient(api_server.app, client=("127.0.0.1", 50000))
     result = client.post("/options/payoff", json=request())

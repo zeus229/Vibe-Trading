@@ -1,4 +1,4 @@
-"""T6 gate — the 5m strategy-mode gates of the public ``paper_trade_step``.
+"""T6 gate — the 5m strategy-mode gates of ``paper_trade`` simulation.
 
 A 5m strategy step is driven by the strategy file the caller points at, so the
 declared UNIVERSE is the only thing that can bound the order set.  These tests
@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import json
 
-from src.tools.paper_trade.wire import received_state_hash_from_payload
+from src.paper.matching.wire import received_state_hash_from_payload
 from tests.paper_trade_5m_fixtures import (
     DispersedFirstBarLoader,
     FixtureLoader,
@@ -176,17 +176,16 @@ def test_a_1d_strategy_order_outside_its_universe_is_not_gated() -> None:
     assert loader.five_minute_calls() == []
 
 
-# ── The strategy path honours the volume_share per-order cap ──
+# ── The strategy path honours the shared bar cap ──
 
 
-def test_a_5m_strategy_honours_the_volume_share_per_order_cap() -> None:
+def test_a_5m_strategy_honours_the_shared_bar_cap() -> None:
     path = _install_strategy("volume_share_5m.py", _strategy_source(_SYM))
     account_state = {
         "cash": 1_000_000.0,
         "positions": [{"symbol": _SYM, "qty": 300, "avg_cost": 1421.0}],
     }
-    # The committed session trades 5_760_000 shares, so ratio 0.00002 caps at
-    # floor(5_760_000 x 0.00002 / 100) x 100 = 100 shares of the 300 requested.
+    # No individual bar has enough shares for one lot at this ratio.
     capped_ratio = 0.00002
 
     full_document, _ = _run(
@@ -212,12 +211,9 @@ def test_a_5m_strategy_honours_the_volume_share_per_order_cap() -> None:
     capped_filled = sum(fill["qty"] for fill in capped_document["fills"])
     assert full_filled == 300.0
     assert full_document["canceled_orders"] == []
-    assert capped_filled == 100.0 < full_filled, (
-        "the per-order cap must reduce the strategy order to one lot; an "
-        f"all-or-none fill would execute all 300; got {capped_filled}"
-    )
+    assert capped_filled == 0 < full_filled
     assert [(row["qty"], row["reason_code"]) for row in capped_document["canceled_orders"]] == [
-        (200.0, "canceled_after_volume_cap")
+        (300.0, "canceled_after_volume_cap")
     ]
     capped_states = capped_document["order_states"]
     assert len(capped_states) == 1
@@ -225,7 +221,7 @@ def test_a_5m_strategy_honours_the_volume_share_per_order_cap() -> None:
         capped_states[0]["status"],
         capped_states[0]["amount"],
         capped_states[0]["filled"],
-    ) == ("canceled", 300.0, 100.0)
+    ) == ("canceled", 300.0, 0.0)
 
 
 # ── The strategy path honours the declared reference-price model ──

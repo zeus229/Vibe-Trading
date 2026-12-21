@@ -255,7 +255,7 @@ def test_reply_seal_requires_successful_grounding_from_runtime_tool():
 ])
 def test_sealed_tools_through_agent_loop(tmp_path, monkeypatch, tool, arguments, multipart):
     from src.agent.runtime import AgentRuntime
-    from src.memory.persistent import PersistentMemory
+    from src.memory.store import MemoryStore
     from src.kernel.contracts import LLMResponse, ToolCallRequest
     from src.session.runtime import SessionRuntime
     from src.session.thread import ThreadLog
@@ -302,7 +302,7 @@ def test_sealed_tools_through_agent_loop(tmp_path, monkeypatch, tool, arguments,
     recorder = runtime.begin_turn("turn-1")
     agent = AgentRuntime(registry=registry, llm=ScriptedProvider(), max_iterations=pages + 2,
                          thread_recorder=recorder, system_instructions=briefing,
-                      persistent_memory=PersistentMemory(memory_dir=tmp_path / "memory"))
+                      persistent_memory=MemoryStore(tmp_path / "memory"))
     (tmp_path / "run").mkdir()
     agent.memory.run_dir = str(tmp_path / "run")
     reply = agent.run("Describe la evidencia de la sesión sellada.")
