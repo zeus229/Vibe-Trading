@@ -1,10 +1,10 @@
-import { FlaskConical, Building2, Activity, BarChart3, BookOpen, Bot, CalendarClock, CandlestickChart, FileText, Layers, Settings, WalletCards } from "lucide-react";
+import { FlaskConical, Activity, BarChart3, Bot, CalendarClock, CandlestickChart, FileText, FolderKanban, Layers, Settings, WalletCards } from "lucide-react";
 
 export const NAVIGATION_GROUPS = [
   { id: "research", items: [
     { id: "agent", to: "/", icon: Bot },
     { id: "reports", to: "/reports", icon: FileText },
-    { id: "researchArtifacts", to: "/research-artifacts", icon: BookOpen },
+    { id: "projects", to: "/projects", icon: FolderKanban },
     { id: "paperTrading", to: "/paper-trading", icon: FlaskConical },
     { id: "portfolio", to: "/portfolio", icon: WalletCards },
   ] },
@@ -15,7 +15,6 @@ export const NAVIGATION_GROUPS = [
     { id: "correlation", to: "/correlation", icon: BarChart3 },
   ] },
   { id: "automation", items: [
-    { id: "pixelOffice", to: "/pixel-office", icon: Building2 },
     { id: "scheduled", to: "/scheduled", icon: CalendarClock },
     { id: "runtime", to: "/runtime", icon: Activity },
     { id: "settings", to: "/settings", icon: Settings },
