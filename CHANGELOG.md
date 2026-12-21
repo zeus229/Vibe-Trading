@@ -5,6 +5,145 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.1.21] — 2026-12-19
+
+**A rebuilt research and trading engine.**
+
+Take a factor ranking through a backtest, inspect the simulated fills, then follow the same strategy in Paper. You can keep chatting while the backtest runs.
+
+- **Agent and Desk** — The kernel loads tool definitions on demand. Skills bring their tools into context. Build a team in Desk (`/desk` replaces `/swarm`) and save your rules and investment theses as editable files.
+- **Alpha Zoo V2 and Backtest V2** — Rank stocks, set volume limits and compare target positions with next-open fills, fees and slippage. Check out-of-sample results in [Research Lab](https://github.com/HKUDS/Vibe-Trading/blob/v0.1.21/guides/research-lab.md).
+- **Paper, Shadow and Portfolio** — Compare Paper reviews, track a forward shadow and investigate portfolio weight changes from the inbox.
+- **Duplex Agent** — Correct a task while it runs, check scheduled work in Automations and receive notifications after closing the browser while the host stays online.
+- **Live trading** — Concurrent confirmations of a proposal can activate only one mandate. IBKR execution history identifies individual fills and corrections. Live orders still require explicit authorization.
+
+### Before upgrading
+
+Use Python 3.11–3.14. Back up your runtime directory and re-download intraday history stored before the exchange-time change. Daily bars keep their session dates.
+
+Scheduling and automatic settlement now default to on. Existing accounts and theses without consent stay paused. Review migrated jobs before resuming them. Scheduled research and automatic summaries can incur model fees. Set `VIBE_TRADING_ENABLE_SCHEDULER=0` to disable scheduling and `VIBE_TRADING_BACKGROUND_WAKE=0` to defer summaries until your next message.
+
+```bash
+python -m pip install -U vibe-trading-ai==0.1.21
+```
+
+### Added
+
+- **Automations** shows the last outcome, next update and host availability
+  for paper accounts, forward shadows, thesis reviews and scheduled research.
+  Pause, resume or check an individual task from the dashboard or CLI.
+- **Task inbox** brings research, tracking and chat activity together. An
+  independent worker can process eligible research tools and backtests after
+  the client disconnects. Event rules can request review or start research
+  automatically. The worker's computer must stay awake. See the
+  [self-hosting guide](guides/cli-and-api.md#research-task-inbox).
+- Web chat and `vibe-trading duplex` accept corrections during research.
+  Eligible long calls continue in the background. Idle chats can summarize
+  completed results, which may incur model fees. Set
+  `VIBE_TRADING_BACKGROUND_WAKE=0` to wait for the next user message.
+
+### Changed
+
+- **Upgrade note.** The API scheduler and automatic settlement now default
+  to enabled. New paper accounts and forward shadows track automatically,
+  and new investment theses receive 1/3/6-month reviews. Existing accounts
+  and theses without prior consent stay paused. Legacy JSON research jobs
+  migrate to SQLite paused for review. Confirmed research may incur model
+  fees. Set `VIBE_TRADING_ENABLE_SCHEDULER=0` to disable host scheduling
+  or `VIBE_TRADING_PAPER_AUTO_SETTLE=0` to disable Paper and Shadow updates.
+- Server and `vibe-trading run` startup no longer contact OKX or Yahoo. The
+  preflight table only printed those probes, and nothing read them; a data
+  source is tried when a request needs it. From mainland China `www.okx.com`
+  resolves through `awscn.okpool.top`, which security software flagged as a
+  trojan when the Docker image started (#2178). The LLM provider is now the
+  only service the preflight contacts.
+- The package now requires Python 3.11–3.14 (`requires-python = ">=3.11,<3.15"`).
+  `vibe-trading serve` crashed with a segmentation fault at startup on Python
+  3.15.2 (#2472), a version CI does not run, so pip now refuses 3.15 with a
+  clear message instead. The 3.14 classifier, which CI already tests, is added.
+
+### Security
+
+- Refreshed the Python locks (`requirements-lock.txt`, the channels lock and
+  the Windows desktop lock), including openai 3.65, soupsieve 4.1.4 and
+  dnspython 2.9.2. `agent/requirements.txt` now carries the same
+  `opentelemetry-api<1.46` cap as `pyproject.toml`. soupsieve stays at 2.10
+  only for Python 3.11.0–3.11.4, which soupsieve 4 does not support.
+- Web UI: npm minor and patch updates, and KaTeX 0.19.1 everywhere through an
+  override (rehype-katex and remark-math still pull 0.16).
+- Desktop build tools: electron 43.9.1, electron-builder 26.18.0, with tar 8
+  and minimatch 11 forced through overrides. glob 7 stays: @electron/asar
+  calls it in callback style, which glob 14 does not support.
+- Wiki checks: wrangler 4.171.0 (clears the sharp, undici, ws and esbuild
+  advisories); the route test locates `bin/wrangler.js` next to
+  `package.json`, which the new package no longer exports.
+- CI: docker/login-action 4.8.0.
+
+### Changed
+
+- **Memory is rebuilt around the user and their investment theses.** Everything
+  lives in `~/.vibe-trading/memory/` as plain files:
+  - `USER.md`, your profile and standing rules. Only you edit it
+    (`vibe-trading memory edit profile`); every session reads it.
+  - `notes/`: preferences, rules, facts, views and context. Each note records
+    who saved it, in which session, and which tools ran before it was saved.
+    Facts are flagged STALE after 90 days, context notes after 30 and views
+    after 14.
+  - `theses/`: one file per instrument. The entry price is fetched, never
+    typed by the model. Reviews at 1, 3 and 6 months use only closes up to the
+    review date, against the market's default benchmark, and each row is
+    written once.
+  - `journal/`: one line per finished turn. A new session sees the last few
+    lines. Forgetting a note also blanks the journal lines of the turn that
+    saved it, so the forgotten fact does not come back through the journal.
+
+  Sessions saving at the same time no longer lose notes: the API server runs
+  sessions on threads, and a shared temporary file name made 341 of 800
+  concurrent saves fail in a stress test. The index the model sees is rebuilt
+  from the files, so an older listing written by a slower process never hides a
+  note.
+
+  Notes and theses you wrote or edited are read-only to the agent. Text that
+  looks like a credential, a card number or a passport / national ID / SSN
+  number is refused. Recalled memory reaches
+  the model in the user message under a "not evidence" header; the profile and
+  index stay in the cached system prompt. The scheduled job
+  `system:thesis-review` (weekdays 22:30 UTC) writes due reviews, and the
+  pre-market brief and portfolio checkup playbooks read your rules and open
+  theses. New CLI commands: `vibe-trading memory edit` and
+  `vibe-trading memory theses`; `memory list --type` is now `--kind`.
+
+  Existing notes are moved on first start. The originals are copied to
+  `memory/archive/pre-20261209/`. A note carrying the old `remember` tool's
+  `quality_score` stamp stays the agent's; any other note, including one an
+  older release wrote without that stamp, becomes yours and read-only to the
+  agent.
+
+### Removed
+
+- Removed the research autopilot: `run_research_autopilot`,
+  `generate_backtest_config`, `scaffold_signal_engine` and
+  `link_autopilot_backtest`, and the research goals it opened. The agent writes
+  `config.json` and `code/signal_engine.py` itself (the strategy-dev-manager
+  skill shows how), and `link_backtest` now reads metrics and validation
+  results from the run's `run_card.json` when `metrics` is omitted. First step
+  of #2518.
+- Removed the Stooq US-equity loader. stooq.com has answered every scripted
+  request with a JavaScript challenge page since 2026-11, so it had served no
+  data since leaving the default chain. Configurations naming
+  `source: "stooq"` should use `auto` or another US source such as `yahoo`.
+- Removed the memory lifecycle layer: quality scoring, decay, garbage
+  collection, the type subdirectories, semantic links, compression, the FTS
+  index (`memory_index.db`, no longer written) and the
+  `system:memory-consolidation` job, which is cancelled at startup. The
+  `VT_MEMORY*` variables are ignored. Recall over a few thousand notes stays
+  fast without the index: parsed notes are cached by file modification time
+  (5,000 notes: about 220 ms for the first recall, about 60 ms after that).
+- Removed the mootdx A-share loader and skill. For old configurations using
+  `source: "mootdx"`, choose `source: "auto"` or an explicit source such as
+  `tencent`. The default A-share source order is unchanged.
+- Removed Pixel Office from the Web UI, CLI, REST API and Agent.
+
 ## [0.1.20] — 2026-12-02
 
 Rolls up 748 commits / 127 merged pull requests since 0.1.19, plus 28 pull
@@ -3066,18 +3205,8 @@ Claude Code login, and the Web UI adds Persian and Turkish for 11 languages.
   text, so a Persian or Arabic message reads right-to-left inside an English
   UI and the reverse. Some strings are still English in some locales.
 
-- **Pixel Office, a shared manual research-task board** (#1616, thanks
-  @bygordon130-hub). The `/pixel-office` page, the `vibe-trading office` CLI,
-  authenticated `GET /api/pixel-office` and `POST /api/pixel-office/actions`,
-  and the `pixel_office` agent tool share one transactional SQLite board
-  (`pixel-office.sqlite3` under the runtime root, mode 0600), so separate
-  processes see the same tasks. Tasks are created, assigned to a role,
-  completed with a required result, and roles carry Operator / Senior / Lead
-  ranks. Assigning a task does not start an agent or place an order, ranks
-  grant no trading permission, and a recorded result is not an execution
-  audit. The PR proposed a JSON file plus browser state; the merge replaced it
-  with this shared store. The unsigned Windows review installer now builds the
-  bundled Python backend before packaging.
+- The unsigned Windows review installer now builds the bundled Python backend
+  before packaging (#1616, thanks @bygordon130-hub).
 
 - **Scheduled jobs are edited in place, with channel-aware destinations**
   (#1649, thanks @zeus229). `PATCH /scheduled-runs/{id}` and the Scheduled

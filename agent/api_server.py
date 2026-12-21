@@ -34,34 +34,22 @@ for _s in ("stdout", "stderr"):
 # ---------------------------------------------------------------------------
 
 from src.api.security import (  # noqa: F401, E402
-    _API_KEY,
-    _CORS_ORIGINS,
+    _get_cors_origins,
     _DEFAULT_CORS_ORIGINS,
-    _DEFAULT_LOOPBACK_HOSTS,
-    _EXTRA_LOOPBACK_HOSTS,
-    _SAFE_BROWSER_METHODS,
     _apply_security_headers,
-    _auth_credential_from_header_or_query,
-    _configured_api_key,
     _consume_sse_ticket,
     _default_gateway_ips,
     _host_without_port,
-    _is_allowed_loopback_host,
     _is_local_client,
     _is_loopback_bind_host,
-    _is_loopback_origin,
     _mint_sse_ticket,
-    _origin_matches_request_host,
     _parse_cors_origins,
     _parse_extra_cors_origins,
-    _parse_extra_loopback_hosts,
     _redact_query_secrets,
-    _reject_cross_site_browser_request,
     _reject_untrusted_loopback_host,
     _require_shutdown_authorization,
     _security,
     _shell_tools_enabled_for_request,
-    _trusted_docker_loopback_ip,
     _validate_api_auth,
     install_access_log_redaction_filter,
     require_auth,
@@ -91,7 +79,6 @@ from src.api.helpers import (  # noqa: F401, E402
     _ensure_agent_env_file,
     _forwarded_allow_ips,
     _format_env_value,
-    _FRONTEND_DIST,
     _is_configured_secret,
     _is_spa_html_route,
     _project_relative_path,
@@ -136,17 +123,28 @@ async def _run_startup_preflight() -> None:
         _migrate.migrate_legacy_state()  # one-time pre-#904 state move; must never block startup
     except Exception:  # pragma: no cover — best-effort
         logging.getLogger(__name__).warning("Legacy state migration failed", exc_info=True)
+    from src.desk.entry import migrate_presets_best_effort
+
+    await asyncio.to_thread(migrate_presets_best_effort)
     run_preflight(console)
     # Sole scheduler start point (single-writer invariant, scheduler-unification
     # T12): this lifespan call is the only production site that starts the
     # scheduled-research kernel, exactly once per process, and it seeds the
     # protected system jobs into the store before the first tick can run
     # (order + flag-off early-return documented on the callee).
+    from src.scheduling import automation
+
+    automation.start()
     _start_scheduled_research_executor()
     from src.config.accessor import get_env_config
 
     if get_env_config().agent_tuning.vibe_trading_channels_auto_start:
         await _start_channel_runtime()
+    from src.api.scheduled_routes import _read_scheduled_briefing
+    from src.notifications import service as notifications
+
+    notifications.start(lambda name: _channel_manager.get_channel(name) if _channel_manager else None,
+                        _read_scheduled_briefing)
 
 
 @asynccontextmanager
@@ -156,7 +154,17 @@ async def _lifespan(_: FastAPI) -> AsyncIterator[None]:
         await _run_startup_preflight()
         yield
     finally:
-        await _stop_scheduled_research_on_shutdown()
+        from src.scheduling import automation
+
+        from src.notifications import service as notifications
+
+        try:
+            await notifications.stop()
+        finally:
+            try:
+                await _stop_scheduled_research_on_shutdown()
+            finally:
+                await automation.stop()
         # Reap background work this host owns before its runtime disappears.
         # Read the existing service rather than _get_session_service(): a
         # shutdown must not create the very object it is trying to release.
@@ -181,7 +189,7 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=_CORS_ORIGINS,
+    allow_origins=_get_cors_origins(),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -205,11 +213,11 @@ register_attribution_routes(app)
 from src.api.sessions_routes import register_sessions_routes  # noqa: E402
 register_sessions_routes(app)
 
-from src.api.research_artifact_routes import register_research_artifact_routes  # noqa: E402
-register_research_artifact_routes(app)
-
 from src.api.research_lab_routes import register_research_lab_routes  # noqa: E402
 register_research_lab_routes(app, require_auth, require_settings_write_auth)
+
+from src.api.project_routes import register_project_routes  # noqa: E402
+register_project_routes(app, require_auth, require_settings_write_auth)
 
 # --- System ---
 from src.api.system_routes import register_system_routes  # noqa: E402
@@ -229,20 +237,12 @@ from src.api.settings_routes import (  # noqa: F401, E402
 from src.api.custom_provider_routes import register_custom_provider_routes  # noqa: E402
 register_custom_provider_routes(app, require_local_or_auth, require_settings_write_auth)
 
-from src.api.pixel_office_routes import register_pixel_office_routes  # noqa: E402
-register_pixel_office_routes(app, require_local_or_auth, require_settings_write_auth)
-from src.api.strategy_adaptation_routes import register_strategy_adaptation_routes  # noqa: E402
-register_strategy_adaptation_routes(app, require_settings_write_auth)
-
 # --- Uploads ---
 from src.api.uploads_routes import register_uploads_routes  # noqa: E402
 register_uploads_routes(app)
 
 from src.api.uploads_routes import (  # noqa: F401, E402
     MAX_UPLOAD_SIZE,
-    _BLOCKED_UPLOAD_EXT,
-    _BLOCKED_UPLOAD_NAMES,
-    _SHADOW_ID_RE,
     _UPLOAD_CHUNK_SIZE,
 )
 
@@ -252,15 +252,13 @@ register_channels_routes(app)
 from src.api.channels_config_routes import register_channels_config_routes  # noqa: E402
 register_channels_config_routes(app)
 
-from src.api.channels_routes import (  # noqa: F401, E402
-    ChannelPairingCommandRequest,
-)
 
 # --- Swarm ---
-from src.api.swarm_routes import register_swarm_routes  # noqa: E402
-register_swarm_routes(app)
+from src.api.desk_run_routes import register_desk_run_routes  # noqa: E402
+register_desk_run_routes(app)
+from src.api.desk_routes import register_desk_routes  # noqa: E402
+register_desk_routes(app)
 
-from src.api.swarm_routes import _get_swarm_runtime  # noqa: F401, E402
 
 # --- Live trading ---
 from src.api.live_routes import register_live_routes  # noqa: E402
@@ -277,15 +275,9 @@ register_connection_routes(app)
 
 from src.api.live_routes import (  # noqa: F401, E402
     CommitMandateRequest,
-    LiveHaltRequest,
-    LiveAuthorizeRequest,
-    LiveRunnerControlRequest,
-    BrokerAuthState,
     MandateLimits,
     ActiveMandateState,
-    RunnerLivenessState,
     LiveBrokerStatus,
-    LiveStatusResponse,
     LiveRunnerUnavailable,
     _runner_tasks,
     _runner_factory,
@@ -293,8 +285,6 @@ from src.api.live_routes import (  # noqa: F401, E402
     _fetch_broker_ceilings,
     _live_account_choices,
     _mandate_account_ref,
-    _known_live_brokers,
-    _oauth_token_present,
     _active_mandate_state,
     _runner_liveness_state,
     _live_broker_adapter,
@@ -307,7 +297,7 @@ from src.api.live_routes import (  # noqa: F401, E402
 
 # --- Alpha Zoo ---
 from src.api.alpha_routes import register_alpha_routes  # noqa: E402
-register_alpha_routes(app)
+register_alpha_routes(app, require_write_auth=require_settings_write_auth)
 
 # --- Options analysis ---
 from src.api.options_routes import register_options_routes  # noqa: E402
@@ -330,13 +320,10 @@ from src.api.scheduled_routes import register_scheduled_routes  # noqa: E402
 register_scheduled_routes(app)
 
 from src.api.scheduled_routes import (  # noqa: E402, F401
-    CreateRunFromPlaybookRequest,
     CreateScheduledRunRequest,
-    PlaybookResponse,
     ScheduledRunResponse,
     _dispatch_scheduled_research_job,
     _get_scheduled_research_executor,
-    _get_scheduled_research_store,
     _scheduled_research_scheduler_enabled,
 )
 

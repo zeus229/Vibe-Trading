@@ -17,6 +17,11 @@
 </p>
 
 <p align="center">
+  <a href="https://x.com/Warren_Wu1"><img src="https://img.shields.io/badge/%E5%85%B3%E6%B3%A8%20X-%E8%BF%BD%E8%B8%AA%E6%9C%80%E6%96%B0%E8%BF%9B%E5%B1%95-000000?style=for-the-badge&amp;logo=x&amp;logoColor=white" alt="关注 X – 追踪最新进展"></a>
+  <a href="https://haozhewu.substack.com"><img src="https://img.shields.io/badge/Substack-%E7%94%A8%20Vibe--Trading%20%E5%86%99%E7%9A%84%E5%B8%82%E5%9C%BA%E7%A0%94%E7%A9%B6-FF6719?style=for-the-badge&amp;logo=substack&amp;logoColor=white" alt="Substack – 用 Vibe-Trading 写的市场研究"></a>
+</p>
+
+<p align="center">
   <a href="https://www.star-history.com/HKUDS/Vibe-Trading"><img src="https://api.star-history.com/badge?repo=HKUDS/Vibe-Trading&amp;type=trending" height="55" alt="Star History: GitHub Trending"/></a>
   <a href="https://trendshift.io/repositories/25527"><img src="https://trendshift.io/api/badge/trendshift/repositories/25527/daily" height="55" alt="Trendshift: daily ranking"/></a>
   <a href="https://www.star-history.com/HKUDS/Vibe-Trading"><img src="https://api.star-history.com/badge?repo=HKUDS/Vibe-Trading" height="55" alt="Star History: global star ranking"/></a>
@@ -64,7 +69,58 @@
   <a href="#-快速开始"><img src="assets/pip-install.svg" height="45" alt="pip install vibe-trading-ai"></a>
 </p>
 
+<p align="center">
+  🎮 <strong>如果你是央行行长，你会怎么调利率？</strong> 在<a href="https://monetary.gameanything.cc/game/index.html?lang=zh-CN">《央行十二月》</a>里控通胀、防衰退。由我们的另一个开源项目 <a href="https://github.com/HKUDS/Game-Anything">Game-Anything</a> 构建。
+</p>
+
 ## 📰 新闻
+- **2026-12-19** 🚀 **[v0.1.21](https://github.com/HKUDS/Vibe-Trading/releases/tag/v0.1.21) — 研究与交易引擎全面重构。** `pip install -U vibe-trading-ai==0.1.21`
+
+- **2026-12-19** 🔎 **模拟账户复盘与 IBKR 成交更正** — 对比同一模拟账户的两次[项目复盘](guides/research.md#check-paper-evidence-and-performance)，可以看到这段时间又确认了几个交易日。若历史记录有变，页面会提示变化，并保留两次归档的原始证据。查询 [IBKR 成交](guides/portfolio-and-brokers.md#trading-connectors-fastest-path)时加上 `--include-executions`。比如一笔订单分三次成交，每次都有独立编号。券商更正其中一笔时，结果会列出最新版本和被替换的编号。同一份实盘授权提案即使被同时确认两次，也只会生效一次。
+
+- **2026-12-18** 📈 **Alpha Zoo V2 与 Backtest V2，从因子排名到逐笔成交** — 在 [Alpha Zoo](guides/research-lab.md#from-alpha-zoo-to-a-saved-cash-portfolio) 选两个因子，给 6 只美股打分，每周只持有排名前两位的股票。[日线回测](guides/research-lab.md#use-the-paper-ledger-for-a-python-stock-strategy)用收盘信号在下一交易日开盘下单。把单笔委托上限设为过去 20 个交易日日均成交量的 5%，再对照目标仓位和模拟成交量，查看成交比例、手续费和滑点。再到 [Research Lab](guides/research-lab.md#train-select-freeze-test) 检查样本外收益，用同一策略开一个模拟账户。
+
+<details>
+<summary>更早的新闻</summary>
+
+- **2026-12-17** 📊 **持仓权重提醒与滑点压力测试** — 把苹果（AAPL）的[权重提醒](guides/portfolio-and-brokers.md#research-a-change-in-portfolio-weight)设为 3 个百分点。持仓占比从 10% 升到 13% 时，打开研究收件箱里的提醒，即可[对比各账户持仓](guides/portfolio-and-brokers.md#compare-independently-funded-accounts)。想知道交易成本会吃掉多少收益，可以在 [Research Lab](guides/research-lab.md#reusable-inputs-and-execution-costs) 用原来的行情把滑点调高 5 个基点，重跑后比较净收益和最大回撤。运行 `vibe-trading connector list --evidence` 可查看[各券商实际返回过的行情](guides/portfolio-and-brokers.md#inspect-a-broker-profile)，不授予下单权限。
+
+- **2026-12-16** 🔔 **关掉浏览器也能收到任务结果，按版本导出报告**
+  - **[任务通知](guides/cli-and-api.md#task-notifications)** — 服务器在线时，可通过 Telegram、Discord 或邮件接收研究结果和失败提醒，点击通知回到原任务。
+  - **[报告库](guides/cli-and-api.md#reports-and-exports)** — 按股票代码和日期筛选，导出选定版本的回测 CSV 或 Agent PDF。切换券商账户后，持仓、历史净值和报告按账户隔离。运行 `vibe-trading portfolio recover` 可逐份核对并恢复旧快照。
+  - **[首次配置向导](guides/cli-and-api.md#web-ui-settings)** — 先选模型，再按需要配置数据源、券商和通知。
+
+- **2026-12-15** 🔄 **回测运行时继续追问，回撤达到阈值时触发研究**
+  - **[Web 对话与 `vibe-trading duplex`](guides/cli-and-api.md#keep-chatting-during-a-task)** — 支持异步执行的回测和数据查询默认 5 秒后转入后台，追加指令可提前触发。进度和结果可在[任务收件箱](guides/cli-and-api.md#research-task-inbox)查看。断开客户端后，[常在线服务器](guides/cli-and-api.md#run-on-a-server-while-the-client-is-offline)继续执行任务。
+  - **[事件规则](guides/cli-and-api.md#ask-a-question-when-an-event-arrives)** — 区间收益率、最大回撤或外部事件都能触发研究，默认先确认。[自动化调度](guides/cli-and-api.md#scheduled-research)每日结算新建的模拟账户和影子账户，在 1、3、6 个月后复盘新观点。迁移的旧任务默认暂停。自动研究和摘要可能产生模型费用。
+  - **[因子成本](guides/research.md#strategy--backtesting)** — `alpha bench --costs` 选出样本内信息比率最高的因子，对比扣除滑点、市场冲击和融券费前后的收益。5 分钟模拟交易中，同一标的的订单共用每根 K 线的成交量上限。
+  - **Desk** — `/desk` 取代 `/swarm`，保留原有报告。同一步骤的所有席位和重试共用预算。
+
+- **2026-12-14** 🧩 **Desk 支持按需组队和独立复核** — 点击「让 Agent 组队」，或在画布上拖拽角色、锁定步骤并保存流程。研究途中，分析师可以临时邀请专家，用一次模型调用独立复算。Desk 按同一门槛核对基础与压力情景，投委会主席可只负责最终判断和成稿。中断后可复用已校验的成果继续研究。 [Desk 预览版指南](guides/research.md#desk-workflows)
+
+- **2026-12-13** 📊 **模拟交易与影子账户** — 让 Agent 从交割单中提炼个人策略，按策略规则复盘过去的交易，再到不同市场回测。想看策略今后的表现，可以让 Agent 建立模拟账户。想和自己的实际操作对比，可以建立影子账户，更新交割单后查看双方在共同交易日的表现。启用自动结算后，日常结算不消耗模型 Token，只有异常才交给 Agent 诊断。全程不向券商下单。
+
+- **2026-12-12** 🔬 **多智能体研究台 Desk 预览** — 用 `/desk run` 发起研究后，可以继续聊天。主 Agent 把任务分给不同角色，汇总报告时列出证据来源和未核实的内容。主 Agent 和有计算权限的子 Agent 可以在隔离环境中回测买入持有和均线交叉策略。所有角色共用一份 Token 预算，系统会为最终报告预留额度。预览版尚未通过发布验收。
+
+- **2026-12-11** 🛠️ **SEC 基本面、期权、归因与 agent 循环修复** — SEC 基本面不再把公司用两种货币申报的数字放在一起算：输入混了货币的财年 Q4、近十二个月合计、增长率或比率会留空，不再硬算（曾有一家公司的营收增长是美元除以欧元得出的 30%）。由 10-K 推算的财年 Q4 在时点历史里保留，直到一年后才申报的直接 Q4 也不会把它抹掉；稀释股数按所要求的季度或年度跨度选取；短区间请求从第一天起就有增长率。期权回测里每条腿按自己标的的下一根 bar 成交，只有其他标的交易的日子不再用过期价格成交，落在这种日子的信号会作为拒单记录并写明原因。Brinson 归因计入基准的开盘 bar，也不再对持仓部分按敞口重复加权（50% 敞口下 10% 的收益曾显示为 5%）。Risk X-Ray 按每个交易时段的 bar 数年化日内数据，首个收盘价为负的基准会被保留，可选的加载器缓存不再把同一天的日内请求和整日请求混为一条。Agent 循环中，同一批里排在写操作之后的读操作会在写完之后再执行，重复 tool-call id 的响应会重新请求，swarm 节点在自己写入后不再复用旧的读取结果，PostToolUse 钩子会把工具返回的错误看作错误，与原始提问相同的追问在重启后不会丢失，长会话的交接摘要不再被压缩掉。另外：内联现金流按声明的货币校验，`BRK.B` 这类带点号的美股股份类别有各自的新闻检索，嵌套目录里的归档回测重新可以列出，超大的工具结果保存在 `read_file` 能找到的位置，BYMA 回测可以在 Research Lab 中重放。[#2542](https://github.com/HKUDS/Vibe-Trading/issues/2542) · [#2532](https://github.com/HKUDS/Vibe-Trading/issues/2532) · [#2547](https://github.com/HKUDS/Vibe-Trading/issues/2547) · [#2549](https://github.com/HKUDS/Vibe-Trading/issues/2549) · [#2529](https://github.com/HKUDS/Vibe-Trading/issues/2529)
+
+- **2026-12-10** 🗂️ **研究课题项目化，以及回测与数据修复** — 每个研究课题现在是 `~/.vibe-trading/projects/` 下的一个项目，保存它的想法（假设、策略、因子）、笔记，以及与背后回测、投资论点和目标的关联。假设、策略库、策略发现和研究产物合并进项目，原来的 17 个研究工具合并为 `project` 和 `project_write` 两个；研究 autopilot 工具已移除，策略的配置和信号代码由 Agent 自己编写。网页或 CLI 会话在第一次写入研究内容时加入项目，普通提问和普通回测不会加入。项目有网页页面、REST 接口、`vibe-trading project` 命令和 MCP 工具。已有数据会一次性导入名为「Imported」的项目，旧 id 仍可使用，旧存储保持不动。我们的测试中，Agent 第一步选对操作的比例更高（82–85% 对 77–78%；留出集上 83% 对 63–71%），输入开销持平。修复：外汇持仓（单独回测或在跨市场资金池中）跌到保证金水平时会被强制平仓（新增 `stop_out_level`，默认 0.5），不再跑成负权益；Tushare 日线向前分页到起始日期，不再只返回最近 2000 行；印度券商分钟线请求和相关性时间线按 K 线数而非日历天数计算；加密货币与股票混合的风险 X 光不再丢掉周末行情；中国期货的手续费覆盖值按合约名义价值收取；分钟级回测的平均持仓天数以天为单位；退出倍数法终值按最后一年年末折现；swarm 节点又能解析代码并获取行情。启动时不再访问 OKX 和 Yahoo，Stooq 数据源已移除（共 25 个数据源），安装要求 Python 低于 3.15，记忆召回不再因「on」「no」误匹配。 [#2522](https://github.com/HKUDS/Vibe-Trading/pull/2522) · [#2523](https://github.com/HKUDS/Vibe-Trading/issues/2523) · [#2520](https://github.com/HKUDS/Vibe-Trading/issues/2520) · [#2472](https://github.com/HKUDS/Vibe-Trading/issues/2472)
+
+- **2026-12-09** 🧠 **记忆围绕你的规则和投资论点重建** — 跨会话记忆现在是 `~/.vibe-trading/memory/` 下的普通文件。`USER.md` 存你的画像和规则，agent 只读不改。每条笔记记录它出自哪个会话、之前调用了哪些工具。`theses/` 为每个标的保存一份投资论点：入场价由工具获取，1/3/6 个月复盘只使用复盘日之前的价格。日记每轮一行，新会话能看到你上次做到哪里。你写的笔记 agent 不能修改；凭证、卡号、护照号和身份证号一律拒存；事实、背景和观点类笔记分别在 90、30 和 14 天后标为过期；召回的记忆会注明不是证据。在 PersonaMem 的金融咨询题上，新记忆答对约 71%，旧记忆为 57%；在我们的多会话测试中输入减少 13%。新增 `vibe-trading memory edit` 和 `vibe-trading memory theses`。已有笔记在首次启动时自动迁移并备份；旧的打分、衰减与整理层以及 `VT_MEMORY*` 配置已移除。 [9eb6a6b97](https://github.com/HKUDS/Vibe-Trading/commit/9eb6a6b9757dd7f033003344164a1d4be5975cce) · [673ff8b8f](https://github.com/HKUDS/Vibe-Trading/commit/673ff8b8fb37732429e203ad6b4cf2fb219239c4)
+
+- **2026-12-08** 🧰 **工具按需加载、外部 MCP 可重试与港股筛选修复** — Agent 先看到一份每个工具一句话的目录，用到某个工具时才加载它的完整定义；加载技能时会一并加载技能里写明的工具，`load_tools` 也可以按关键词搜索目录。我们的测试中，在 16K 上下文窗口下单次任务的输入减少 43%，耗时缩短 36%；128K 窗口下回答质量不变。工具很多的外部 MCP 服务器在目录里只占一行，列出各工具的短名。新增的 `readonlyTools` 服务器设置可以把工具声明为只读，这类工具遇到临时错误后可以重试；其他外部工具在同一轮里仍不会重复调用。港股 `screen_market` 的股票池不再混入内地期货合约，所有工具参数也都补上了说明。 [#2517](https://github.com/HKUDS/Vibe-Trading/pull/2517)
+
+- **2026-12-07** 🧹 **技能目录瘦身与依赖安全更新** — 四个内容重叠的技能并入覆盖同一范围的技能（`earnings-forecast` → `earnings-revision`, `macro-analysis` → `global-macro`, `perp-funding-basis` → `crypto-derivatives`, `sec-edgar` → `edgar-sec-filings`），技能总数变为 87；已保存的 swarm 配置若写了旧技能名，请改用新名字。每个技能现在都有一句英文描述；上下文窗口较小时，系统提示只列每条描述的第一句或只列名字，但不会漏掉任何技能。首次 `load_skill` 会列出该技能附带的参考文件，技能也不再让 Agent 执行 `pip install`。Python、网页端、桌面端和 wiki 的依赖已更新，清除了 Dependabot 的未处理告警；Python 锁文件升级到 openai 3.x。 [#2507](https://github.com/HKUDS/Vibe-Trading/pull/2507) · [#2508](https://github.com/HKUDS/Vibe-Trading/pull/2508)
+
+- **2026-12-06** 🛠️ **SEC 文件、策略衰减与数据工具修复** — 读取 8-K 的某个 item 时，不再因正文中的「Item 9.01 of this report」这类交叉引用而截断，能识别「Item 9.01(d)」这类带字母子项的标题，并在报告的签署块之前结束。策略衰减改为将近期 Sharpe 与策略自身基线比较；swarm 任务要求交付新文件但未给文件名时，只有真正写出该类文件才算完成。北交所 920xxx 代码会补全为 `.BJ`，龙虎榜 Tushare 兜底的席位方向返回 BUY/SELL，恐贪指数缺值时报错而不是返回 0，harmonic 示例能区分 Bat 与 Gartley，对比页会显示各回测的波动率。 [#2460](https://github.com/HKUDS/Vibe-Trading/issues/2460) · [#2486](https://github.com/HKUDS/Vibe-Trading/issues/2486) · [#2488](https://github.com/HKUDS/Vibe-Trading/issues/2488) · [#2471](https://github.com/HKUDS/Vibe-Trading/issues/2471) · [#2453](https://github.com/HKUDS/Vibe-Trading/issues/2453)
+
+- **2026-12-05** 🛠️ **研究修复与 mootdx 退役** — 报告审计现在会核验明确写出的零值，并保留美元 million/billion 单位。事件研究先按日期排列观测值，Clayton 和 Frank copula 在接近独立时保持精度，韩文与日文假名查询也能找到相关记忆。mootdx A 股数据源及配套技能已移除；旧配置应改用 `auto` 或 `tencent` 等数据源，A 股默认数据源顺序不变。OpenTelemetry API 依赖限定在 1.46 以下，以兼容 FastAPI 日志调用。 [#2498](https://github.com/HKUDS/Vibe-Trading/issues/2498) · [#2499](https://github.com/HKUDS/Vibe-Trading/issues/2499) · [#2458](https://github.com/HKUDS/Vibe-Trading/issues/2458) · [#2463](https://github.com/HKUDS/Vibe-Trading/issues/2463) · [#2489](https://github.com/HKUDS/Vibe-Trading/issues/2489) · [218ed435c](https://github.com/HKUDS/Vibe-Trading/commit/218ed435cdb89316a3432f08c9dd124809e7f5df) · [bfc999507](https://github.com/HKUDS/Vibe-Trading/commit/bfc999507416d9b820af95da9b4f842b1fd2c790)
+
+- **2026-12-04** 🛠️ **交易流水导入修复及 Pixel Office 退役** — 券商交易流水现在能正确读取 `12,50` 这样的逗号小数，将富途和东方财富导出中的 Excel 时间小数转换为时刻，并在富途导出缺少市场列时根据代码后缀判断市场。Pixel Office 已从网页、CLI、API 和 Agent 工具中移除。 [fe5ce8983](https://github.com/HKUDS/Vibe-Trading/commit/fe5ce8983) · [9761d04e8](https://github.com/HKUDS/Vibe-Trading/commit/9761d04e8ea2253ff50d25f06a174dd00b56a705)
+
+- **2026-12-03** 🛠️ **障碍期权、模拟盘与记忆修复；Alpha Zoo 统一基准池注册表**
+  波动率在 0.2% 及以下时，障碍期权价格不再溢出。模拟盘回放中被 OHLC 校验拒绝的日线不再计入净值和涨跌停基准价（含此类 K 线的回放会得到新的 K 线指纹），对账时空仓账本上的持仓市值会被拒绝。期权实验室的 JSON 导出与 CSV 导出一样校验已保存的备选策略，`sdm_register` 会保存传入的衰减周期，改写后的记忆会丢弃按旧内容计算的语义链接。 [#2500](https://github.com/HKUDS/Vibe-Trading/pull/2500) · [#2473](https://github.com/HKUDS/Vibe-Trading/issues/2473) · [#2465](https://github.com/HKUDS/Vibe-Trading/issues/2465) · [#2485](https://github.com/HKUDS/Vibe-Trading/issues/2485) · [#2493](https://github.com/HKUDS/Vibe-Trading/issues/2493)
+  Alpha Zoo 的基准池（沪深 300、标普 500、NIFTY 100、BTC-USDT）在一个注册表里声明一次，工具、REST API、CLI、运行器和网页表单都从这里读取。基准测试和对比表单只列出服务器提供的基准池，并拒绝单资产基准池，旧链接或已保存的草稿也一样。 [#2500](https://github.com/HKUDS/Vibe-Trading/pull/2500) · [#2428](https://github.com/HKUDS/Vibe-Trading/issues/2428)
 
 - **2026-12-02** 🚀 **v0.1.20 发布**（[发布说明](https://github.com/HKUDS/Vibe-Trading/releases/tag/v0.1.20)，`pip install -U vibe-trading-ai`）：重建 Agent 内核——每个会话是一个可回放的 `thread.jsonl`，后续追问能看到之前的工具调用和结果；运行中发送的消息会排队而不是被拒绝，会话可以分叉、按需压缩或单独指定模型。回答不再被 grounding 门槛改写或删数。另有支持续传历史数据集的本地行情网关、基于已完成回测的研究实验室成本与滚动验证研究、期权实验室的隐含波动率曲面与策略对比、台股回测、欧洲与日本上市证券的行情数据、NIFTY 100 基准，以及作为第 20 个券商连接器的 OpenAlgo（只读）。首次启动前请备份 `~/.vibe-trading/sessions`；基准、RSI/布林带和 Alpha Zoo 的结果会有意发生变化。共 127 个合并的 PR，另有 28 个经维护者提交合入，来自 35 位贡献者（[CHANGELOG](CHANGELOG.md)）。
 
@@ -76,9 +132,6 @@
 - **2026-11-30** 🛠️ **Stooq 移出美股默认数据源，另有回测、期权与 Agent 修复** — stooq.com 现在对所有脚本请求返回 JavaScript 验证页而不是 CSV，因此美股数据在 Yahoo 之后直接回落到 Sina，每周的数据源健康检查也不再探测 Stooq。显式指定 `source="stooq"` 仍然可用。[#2442](https://github.com/HKUDS/Vibe-Trading/pull/2442)
   运行详情的因子归因保留基准的开盘 bar 收益，期权实验室的策略对比保留共享的股票持仓。NIFTY 100 的数据可用性契约现在报告 NSE、INR 和 Asia/Kolkata。`get_sec_filings` 遵守请求的分页大小，RSSHub 事件打分能识别紧挨弯引号和破折号的情绪词。[#2432](https://github.com/HKUDS/Vibe-Trading/pull/2432) · [#2434](https://github.com/HKUDS/Vibe-Trading/pull/2434) · [#2397](https://github.com/HKUDS/Vibe-Trading/pull/2397) · [#2405](https://github.com/HKUDS/Vibe-Trading/pull/2405) · [#2392](https://github.com/HKUDS/Vibe-Trading/pull/2392)
   开启 FTS 索引时，记忆搜索会保留西里尔、阿拉伯和希伯来文查询词。只读工具在写入之后会重新执行，不再返回过期结果；最后一轮的空回复会多获得一次给出最终答案的机会。 [#2424](https://github.com/HKUDS/Vibe-Trading/pull/2424) · [#2411](https://github.com/HKUDS/Vibe-Trading/pull/2411) · [#2423](https://github.com/HKUDS/Vibe-Trading/pull/2423)
-
-<details>
-<summary>更早的新闻</summary>
 
 - **2026-11-29** **聊天代码保留与指标标签修复** — LaTeX 归一化不再改写多反引号或跨行的行内代码。代码围栏按起始标记的长度匹配，只有独占一行的结束围栏才能闭合；流式输出中尚未闭合的代码围栏仍会得到保护。
   中英文指标标签只读取已声明的条目，`constructor`、`toString` 等未知键保持为可读字符串。交易与执行逻辑未改动。 [#2425](https://github.com/HKUDS/Vibe-Trading/pull/2425)
@@ -172,7 +225,7 @@
 ## ✨ 主要功能
 
 <div align="center">
-<a href="assets/features/zh/feature-market-research-card.svg"><img src="assets/features/zh/feature-market-research-card.svg" width="50%" alt="🔍 市场研究 · 查行情、读公告，穿透查看 ETF 持仓 · 用 DCF 和同行估值倍数评估公司 · 跟踪财报并定时生成盘前简报"/></a><a href="assets/features/zh/feature-research-teams-card.svg"><img src="assets/features/zh/feature-research-teams-card.svg" width="50%" alt="🐝 研究团队 · 31 支预设团队，覆盖股票、量化、加密资产和风控 · 对照多空观点，查看风险评审 · 在 Pixel Office 分派研究任务"/></a><br/>
+<a href="assets/features/zh/feature-market-research-card.svg"><img src="assets/features/zh/feature-market-research-card.svg" width="50%" alt="🔍 市场研究 · 查行情、读公告，穿透查看 ETF 持仓 · 用 DCF 和同行估值倍数评估公司 · 跟踪财报并定时生成盘前简报"/></a><a href="assets/features/zh/feature-research-teams-card.svg"><img src="assets/features/zh/feature-research-teams-card.svg" width="50%" alt="🐝 研究团队 · 31 支预设团队，覆盖股票、量化、加密资产和风控 · 对照多空观点，查看风险评审"/></a><br/>
 <a href="assets/features/zh/feature-quant-lab-card.svg"><img src="assets/features/zh/feature-quant-lab-card.svg" width="50%" alt="📊 量化实验室 · 评测五个因子库中的 478 个 Alpha · 跨市场回测，检验样本外表现 · 分析期权损益、希腊字母和组合风险"/></a><a href="assets/features/zh/feature-trading-portfolio-card.svg"><img src="assets/features/zh/feature-trading-portfolio-card.svg" width="50%" alt="👥 交易与组合 · 20 个券商连接器，可按券商查看权限 · 跟踪模拟成交，为支持的实盘交易设限 · 用影子账户回放自己的交易规则"/></a>
 </div>
 
@@ -189,8 +242,8 @@
 | 模拟交易或复盘 | 在 `/paper-trading` 跟踪每日成交与净值，用 CLI 的 `/journal` 和 `/shadow` 复盘。 |
 | 汇总账户或比较配置 | 在 `/portfolio` 查看持仓和调整建议。[券商支持](#券商支持一览) |
 | 分析期权或相关性 | 在 `/options` 查看多腿损益和希腊字母，在 `/correlation` 观察市场状态。 |
-| 组织或定时运行研究 | 运行 [Swarm 团队](guides/research.md#swarm-workflows)，在 Pixel Office 分工，或在 `/scheduled` 安排简报。 |
-| 回看研究证据 | 在 `/research-artifacts` 搜索带日期的[研究版本](guides/research.md#versioned-research-artifacts)，比较任意两个修订，并将完整系列或选定比较导出为 JSON 或 Markdown。 |
+| 组织或定时运行研究 | 运行 [Desk 团队](guides/research.md#desk-workflows)，或在 `/scheduled` 安排简报。 |
+| 把研究放进项目 | 打开 `/projects`，查看一个研究问题跨会话积累的想法、带日期的笔记和运行，比较笔记修订，并导出为 JSON 或 Markdown。Web 和 CLI 对话会归入首次保存所写入的项目；也可在 Web 对话中或用 `vibe-trading project attach` 关联或解除关联。[研究项目](guides/research.md#research-projects) |
 
 ## ⚡ 快速示例
 
@@ -219,11 +272,11 @@ vibe-trading alpha bench --zoo gtja191 --universe csi300 --period 2018-2025 --to
 | 取数 | 获取 BTC-USDT 历史 K 线，核对来源与日期。 |
 | 执行 | 编写策略并回测，在运行目录查看策略、成交和净值曲线。 |
 | 验证 | 对比买入持有，同时核对收益、换手、回撤和验证提示。 |
-| 复查 | 打开已保存的运行或调整参数继续提问。还可保存带日期的结论，获得新证据后修订。 |
+| 复查 | 打开已保存的运行或调整参数继续提问。把结论保存到研究项目，获得新证据后修订。 |
 
 ## 📡 数据源与自动切换
 
-支持 **27 个行情数据源**。`source: "auto"` 会根据代码识别市场，按配置顺序尝试数据源。
+支持 **25 个行情数据源**。`source: "auto"` 会根据代码识别市场，按配置顺序尝试数据源。
 
 | 市场 | 取数顺序 |
 |---|---|
@@ -251,9 +304,9 @@ vibe-trading alpha bench --zoo gtja191 --universe csi300 --period 2018-2025 --to
 |---|---|
 | Alpha Zoo | 评测 Qlib、Alpha101、GTJA、学术与基本面因子，比较不同期限的 IC，并用滚动样本外检验复核。 |
 | 回测引擎 | 模拟 A 股涨跌停、加密资产资金费率与期货保证金，跨市场共享资金池并逐笔检查成交。 |
-| 期权实验室 | 逐腿构建价差，查看到期损益、希腊字母以及现货价格与隐含波动率变化的影响。可将精确的分析请求和结果导出为 JSON，或将完整到期与情景网格导出为 CSV。 `options_strategy_compare` agent/MCP 工具可在统一现货/IV 网格上比较最多四个策略，并给出相对基准损益。 |
+| 期权实验室 | 逐腿构建价差，查看到期损益、希腊字母以及现货价格与隐含波动率变化的影响。可将精确的分析请求和结果导出为 JSON，或将完整到期与情景网格导出为 CSV。 `options_payoff` / `analyze_options_payoff` agent/MCP 工具可在统一现货/IV 网格上比较最多六个策略，并给出相对基准损益。 |
 | 组合风险 | 查看回撤、VaR 和预期损失，用 Brinson 区分配置与选股贡献。风险透视的 JSON 与 Markdown 报告列出各持仓对组合波动率的贡献，保留对冲资产的负贡献，并观察市场相关性的变化。 |
-| 策略跟踪 | 登记策略及证据，跟踪后续结果中的夏普比率和因子 IC。 |
+| 策略跟踪 | 把策略或因子作为研究项目中的想法保存。带其 id 的回测构成基准历史，衰减扫描提示夏普比率或因子 IC 的下滑；只有充分且新鲜的市场状态证据才会让已存策略被推荐。 |
 
 风险透视在 Agent 工具返回值及保存的 JSON/Markdown 报告中提供 `risk_contributions`。每项贡献为「权重 × 资产收益与组合收益的协方差 ÷ 组合波动率」，沿用总波动率的样本与年化口径，合计等于总波动率，不是组合收益。`assets` 每行携带 `symbol`，`risk_contribution` 是小数形式的年化波动贡献，`contribution_pct` 是百分数值（60 表示 60%）。对冲项占比可以为负，其他持仓可以超过 100%；波动率为零或样本不足时不伪造占比。它描述历史加权篮子的风险，不是实际盈亏归因或未来预测。
 
@@ -262,7 +315,7 @@ vibe-trading alpha bench --zoo gtja191 --universe csi300 --period 2018-2025 --to
 | 功能 | 用法 |
 |---|---|
 | 投资组合 | 汇总券商只读持仓快照或导入 extraETF 文件，输入目标权重预览各持仓的金额变化。 |
-| 模拟交易 | 已保存账户可逐个交易日推进，查看成交、现金和净值。独立的 A 股五分钟研究步骤支持自定义订单 ID 和确定性撤单计划，保留已成交部分；[撤单时点与限制](agent/src/tools/paper_trade/README.md#caller-cancellation-pt-v14)有明确说明，不是实盘订单会话。`paper_trade_reconcile` agent/MCP 工具可独立核对费用、现金、持仓和 NAV 恒等式，无需访问行情或券商。 |
+| 模拟交易 | 用现金或持仓快照创建日线或 A 股五分钟模拟账户，也可单次试算并核对成交、费用、现金和净值。 [`paper_trade`](agent/src/paper/README.md) |
 | 影子账户 | 导入券商成交记录，检查费用和交易习惯，对照按规则回放与实际成交。 |
 | 券商连接 | 通过 CLI 或 Web 配置连接并测试读取。支持实盘的配置须先设定标的、订单和敞口限额，可一键停止实盘。 |
 
@@ -270,9 +323,9 @@ vibe-trading alpha bench --zoo gtja191 --universe csi300 --period 2018-2025 --to
 
 | 功能 | 用法 |
 |---|---|
-| Swarm 与 Pixel Office | 运行多空投委会或量化研究团队，查看成员报告。在 Pixel Office 分派任务，将结果记到共享看板。 |
+| Desk | 运行多空投委会或量化研究团队，查看成员报告。 |
 | 定时简报 | 选择盘前简报、财报跟踪或组合体检，设定时间后发送至已配置的 Slack、Telegram 或邮箱。 |
-| 研究历史 | 搜索旧会话并重新打开运行。保存带证据和日期的结论，投资逻辑变化时对照各次修订。 |
+| 研究历史 | 搜索旧会话并重新打开运行。把带证据和日期的结论保存到研究项目，投资逻辑变化时对照各次修订。 |
 | 运行记录 | 核对回测的数据源、模型、执行记录和指标依据，重新打开成交与净值曲线验证报告中的数字。 |
 
 ### 券商支持一览
@@ -334,7 +387,7 @@ https://github.com/user-attachments/assets/ac79426e-f3f7-4349-b0d5-d997a2725784
 
 ## 🚀 快速开始
 
-使用 Python 3.11+ 安装，在向导中选择模型服务商，再打开交互终端。
+使用 Python 3.11–3.14 安装，在向导中选择模型服务商，再打开交互终端。
 
 ```bash
 pip install vibe-trading-ai
@@ -361,20 +414,20 @@ PyPI 发行包包含 CLI、API 和 MCP 服务。前端开发和本地模型配�
 | 命令 | 用途 |
 |---|---|
 | `/model` | 切换当前会话的模型或服务商。 |
-| `/history` | 浏览并继续旧对话。 |
+| `/history` | 列出已保存的会话。 |
 | `/show <run-id>` | 查看已保存的运行结果。 |
-| `/pine` | 将当前策略导出为 Pine Script 指标。 |
+| `/pine <run_id>` | 查看该次运行已有的 Pine Script 文件。 |
 
-在 shell 中用 `vibe-trading alpha list` 浏览因子库，用 `vibe-trading playbook list` 查看定时研究模板。
+在 shell 中用 `vibe-trading alpha list` 浏览因子库，用 `vibe-trading playbook list` 查看定时研究模板，用 `vibe-trading project list` 查看研究项目。
 
 ## 💡 示例
 
-- 比较 AAPL 与 MSFT 在 2024 年的表现，哪个月的收益差距最大？用 `/history` 继续对话。
+- 比较 AAPL 与 MSFT 在 2024 年的表现，哪个月的收益差距最大？用 `vibe-trading resume <session_id>` 继续对话。
 - 用 `/journal` 分析导出的成交记录，再用 `/shadow` 比较按规则交易的结果。
 - 选一只股票，跟随投委会的多空辩论直到最终报告。
 
 ```bash
-vibe-trading --swarm-run investment_committee '{"target":"TSLA","market":"US"}'
+vibe-trading desk run investment_committee '{"target":"TSLA","market":"US"}'
 ```
 
 ## 🌐 API 服务
@@ -438,7 +491,7 @@ Vibe-Trading 是 **[HKUDS](https://github.com/HKUDS)** 智能体生态的一部�
 | 领域 | 已发布 | 计划中 |
 |---|---|---|
 | 模拟交易 | 跨会话保存每日现金、成交和净值。独立模拟可按五分钟回放 A 股交易日。 | 可选的按成交量占比撮合（[#2128](https://github.com/HKUDS/Vibe-Trading/pull/2128)，草稿）。 |
-| 研究 | 运行卡片记录回测指标与证据。带日期的研究记录保留修订历史，并可搜索。 | 研究记录中加入结构化财务数据（[#2164](https://github.com/HKUDS/Vibe-Trading/pull/2164)，审阅中）。 |
+| 研究 | 运行卡片记录回测指标与证据。研究项目跨会话保存想法、带版本的笔记（含结构化财务数据）及其依据的运行。 | 样本外留出、影子和实盘阶段的市场状态证据；目前只计算回测证据。 |
 | 期权实验室 | 支持多腿损益、希腊字母、现价 × IV 情景，并可在 `/options` 编辑 IV 网格、检查观测切片的模型价格一致性。 | 这些检查不做曲面校准，也不提供无套利认证。 |
 
 观测切片诊断使用你输入的标的价格、连续复利无风险利率和股息率，重构欧式看涨期权模型价格，检查同一观测到期日内的垂直价差界限和蝶式凸性。结果明确列出覆盖不足和无法定价的切片，最多展示前 20 项问题，但不缩减实际检查数量，也不改变插值网格。只读 `quantlib_call` 的 `volatility.diagnose_iv_surface` 和 `POST /options/volatility-surface/diagnostics` 使用相同观测值及小数形式的利率。这是模型价格检查，不是可成交报价或交易建议。
@@ -557,7 +610,7 @@ Vibe-Trading 是 **[HKUDS](https://github.com/HKUDS)** 智能体生态的一部�
 - @wavebyrd — spread and swap rates for Yahoo `=X` forex pairs (#1930), and per-cent multipliers for ICE coffee, sugar and cotton (#1944)
 - @BHhhh-123 — factor neutralisation and PCA in the quant library (#1817, landed as a port)
 - @Bortlesboat — Calmar kept finite on explosive equity paths (#1901)
-- @bygordon130-hub — Pixel Office, a shared manual research-task board, and the Turkish locale (#1616)
+- @bygordon130-hub — Turkish locale (#1616)
 - @davidalmeida90 — profit factor reported as undefined when no trade lost (#1602)
 - @DrDLyuan — the equity.csv drawdown peak seeded with initial capital (#1818)
 - @Emad211 — per-channel configuration, custom providers and the Persian locale (#1264)
@@ -812,3 +865,13 @@ Vibe-Trading 是研究与交易软件。它不是投资建议，不托管任何�
 ## 许可证
 
 MIT 许可证，见 [LICENSE](LICENSE)。
+
+## Star 历史
+
+<a href="https://www.star-history.com/#HKUDS/Vibe-Trading&amp;Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=HKUDS/Vibe-Trading&amp;type=Date&amp;theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=HKUDS/Vibe-Trading&amp;type=Date" />
+    <img alt="Vibe-Trading Star History" src="https://api.star-history.com/svg?repos=HKUDS/Vibe-Trading&amp;type=Date" />
+  </picture>
+</a>

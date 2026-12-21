@@ -59,6 +59,7 @@ agent/uploads/
 /shadow_reports/
 /strategies/
 /swarm/
+/desk/
 /live/
 /uploads/
 /generated_reports/
@@ -73,6 +74,7 @@ agent/uploads/
 /memory_index.db
 /memory_index.db-shm
 /memory_index.db-wal
+/projects/
 /cache/
 /data/
 /reports/
@@ -80,6 +82,7 @@ agent/uploads/
 /history/
 /pairing/
 /connections.json
+/connections.json.lock
 /trading-connections.json
 /portfolio.json
 /config.yaml
@@ -183,11 +186,10 @@ agent/tests/artifacts/
 
 /custom-llm-providers.json
 
-/pixel-office.sqlite3
-/pixel-office.sqlite3-*
-
 # Local simulated account ledgers
 /paper-trading/
+/paper/
+/shadow/
 
 # Runtime background command previews and restart outcomes
 /background-tasks/

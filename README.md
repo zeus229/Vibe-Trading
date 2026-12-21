@@ -17,6 +17,11 @@
 </p>
 
 <p align="center">
+  <a href="https://x.com/Warren_Wu1"><img src="https://img.shields.io/badge/Follow%20on%20X-Track%20the%20latest%20progress-000000?style=for-the-badge&amp;logo=x&amp;logoColor=white" alt="Follow on X – Track the latest progress"></a>
+  <a href="https://haozhewu.substack.com"><img src="https://img.shields.io/badge/Substack-Market%20research%20written%20with%20Vibe--Trading-FF6719?style=for-the-badge&amp;logo=substack&amp;logoColor=white" alt="Substack – Market research written with Vibe-Trading"></a>
+</p>
+
+<p align="center">
   <a href="https://www.star-history.com/HKUDS/Vibe-Trading"><img src="https://api.star-history.com/badge?repo=HKUDS/Vibe-Trading&amp;type=trending" height="55" alt="Star History: GitHub Trending"/></a>
   <a href="https://trendshift.io/repositories/25527"><img src="https://trendshift.io/api/badge/trendshift/repositories/25527/daily" height="55" alt="Trendshift: daily ranking"/></a>
   <a href="https://www.star-history.com/HKUDS/Vibe-Trading"><img src="https://api.star-history.com/badge?repo=HKUDS/Vibe-Trading" height="55" alt="Star History: global star ranking"/></a>
@@ -71,7 +76,58 @@
   <a href="#-quick-start"><img src="assets/pip-install.svg" height="45" alt="pip install vibe-trading-ai"></a>
 </p>
 
+<p align="center">
+  🎮 <strong>What if you ran the central bank?</strong> Set interest rates, fight inflation, and avoid a recession in <a href="https://monetary.gameanything.cc/game/index.html?lang=en">Twelve Months at the Bank</a>, built with <a href="https://github.com/HKUDS/Game-Anything">Game-Anything</a>.
+</p>
+
 ## 📰 News
+- **2026-12-19** 🚀 **[v0.1.21](https://github.com/HKUDS/Vibe-Trading/releases/tag/v0.1.21) — A rebuilt research and trading engine.** `pip install -U vibe-trading-ai==0.1.21`
+
+- **2026-12-19** 🔎 **Paper reviews and IBKR fill corrections** — Compare two [project reviews](guides/research.md#check-paper-evidence-and-performance) to see how many trading sessions Paper confirmed between them. If earlier records changed, the comparison flags the difference and keeps both snapshots intact. Query [IBKR](guides/portfolio-and-brokers.md#trading-connectors-fastest-path) with `--include-executions` and an order filled in three parts shows three IDs. A correction lists the latest revision and the IDs it replaced. Two simultaneous confirmations of the same live trading proposal can activate only one mandate.
+
+- **2026-12-18** 📈 **Alpha Zoo V2 and Backtest V2, from rankings to fills** — Pick two factors in [Alpha Zoo](guides/research-lab.md#from-alpha-zoo-to-a-saved-cash-portfolio), rank six US stocks each week and hold the top two. In a [daily backtest](guides/research-lab.md#use-the-paper-ledger-for-a-python-stock-strategy), signals from the close drive orders at the next open. Cap each order at 5% of average daily volume over the past 20 sessions, then compare target positions with simulated fills, fees and slippage. Check out-of-sample returns in [Research Lab](guides/research-lab.md#train-select-freeze-test) before starting a Paper account with the same strategy.
+
+<details>
+<summary>Earlier news</summary>
+
+- **2026-12-17** 📊 **Portfolio weight alerts and slippage tests** — Set a [three-percentage-point alert](guides/portfolio-and-brokers.md#research-a-change-in-portfolio-weight) for AAPL. If its weight rises from 10% to 13% between snapshots, open the alert in your research inbox and [compare accounts](guides/portfolio-and-brokers.md#compare-independently-funded-accounts). Replay the same prices in [Research Lab](guides/research-lab.md#reusable-inputs-and-execution-costs) with five extra basis points of slippage to see how net return and maximum drawdown change. Run `vibe-trading connector list --evidence` to [check which broker data requests succeeded](guides/portfolio-and-brokers.md#inspect-a-broker-profile) without granting order permissions.
+
+- **2026-12-16** 🔔 **Get results after closing the browser and export the exact report you reviewed**
+  - **[Notifications](guides/cli-and-api.md#task-notifications)** — With the server running, send results and failures to Telegram, Discord or email. Follow the notification back to the task.
+  - **[Reports](guides/cli-and-api.md#reports-and-exports)** — Filter by ticker and date, then export the selected backtest CSV or Agent PDF. Switching broker accounts keeps holdings, history and reports separate. Verify older snapshots with `vibe-trading portfolio recover`.
+  - **[Guided setup](guides/cli-and-api.md#web-ui-settings)** — Choose a model first, then configure data sources, brokers and notifications as needed.
+
+- **2026-12-15** 🔄 **Keep chatting during a backtest and trigger research on a drawdown**
+  - **[Web chat and `vibe-trading duplex`](guides/cli-and-api.md#keep-chatting-during-a-task)** — Eligible backtests and data requests move to the background after five seconds or sooner on new input. Track them in the [task inbox](guides/cli-and-api.md#research-task-inbox). An [always-on server](guides/cli-and-api.md#run-on-a-server-while-the-client-is-offline) keeps working when you disconnect.
+  - **[Event rules](guides/cli-and-api.md#ask-a-question-when-an-event-arrives)** — Ask the Agent to investigate a return, drawdown or external event. Review is the default. [Scheduled research](guides/cli-and-api.md#scheduled-research) settles new Paper and Shadow accounts daily and revisits new theses after 1, 3 and 6 months. Migrated schedules start paused. Automatic runs and summaries may incur model fees.
+  - **[Factor costs](guides/research.md#strategy--backtesting)** — `alpha bench --costs` shows how slippage, impact and borrow fees change returns for the factor with the highest in-sample IR. Five-minute Paper orders for the same symbol share one volume cap per bar.
+  - **Desk** — `/desk` replaces `/swarm`. Existing reports remain available. All seats and retries for a step share its budget.
+
+- **2026-12-14** 🧩 **Build a research team in Desk** — Choose **Build my team** or drag roles onto the canvas, lock steps and save the workflow. An analyst can invite a specialist mid-run for a fresh calculation in one model call. The chair can focus on the final decision while Desk checks the base and stress cases against the same limit. Resume interrupted work from verified results. [Desk preview guide](guides/research.md#desk-workflows)
+
+- **2026-12-13** 📊 **Paper trading and shadow accounts** — Ask the agent to turn your trade journal into a strategy, replay past trades under its rules and backtest it across markets. Start a paper account to see how the strategy performs going forward, or a shadow account to compare it with your own trades as you update the journal. With automatic settlement enabled, routine daily updates use zero model tokens. The agent diagnoses exceptions. No orders go to a broker.
+
+- **2026-12-12** 🔬 **Desk preview for multi-agent research** — Start a study with `/desk run` and keep chatting while it runs. A lead agent assigns work to specialists, cites the evidence behind the report and flags gaps. The lead and specialists with compute access can backtest buy-and-hold and moving-average crossovers in isolation. They share one token budget, with a portion reserved for the final report. The preview has yet to pass the release checks.
+
+- **2026-12-11** 🛠️ **SEC fundamentals, options, attribution and agent-loop fixes** — SEC fundamentals no longer combine figures a company filed in two currencies: a fiscal Q4, trailing-twelve-month total, growth rate or ratio whose inputs mix currencies is left empty instead of computed (one filer's revenue growth read 30% from dividing dollars by euros). A fiscal Q4 estimated from the 10-K stays in point-in-time history when the direct Q4 is only filed a year later, diluted share counts follow the quarterly or annual span asked for, and growth is available from the first day of a short request. In options backtests each leg fills on its own underlying's next bar, so a day only another underlying traded no longer fills it at a stale price, and a signal dated such a day is recorded as a reject with its reason. Brinson attribution counts the benchmark's opening bar and no longer weights the invested sleeve by exposure twice (a 10% return at 50% exposure had read 5%). Risk X-Ray annualizes intraday bars by the number of bars in a session, a benchmark whose first close is negative is kept, and the opt-in loader cache keeps intraday and whole-day requests for the same date apart. In the agent loop, a read placed after a write in the same batch now runs after the write, a response that repeats a tool-call id is requested again, swarm nodes stop reusing reads after their own writes, PostToolUse hooks see returned tool errors as errors, a follow-up that repeats the original prompt survives a restart, and the handoff summary of a long session is no longer collapsed. Also: inline cash flows are checked against the declared currency, dotted US share classes such as `BRK.B` get their own news search, archived backtests in nested folders are listed again, oversized tool results are saved where `read_file` finds them, and BYMA runs replay in Research Lab. [#2542](https://github.com/HKUDS/Vibe-Trading/issues/2542) · [#2532](https://github.com/HKUDS/Vibe-Trading/issues/2532) · [#2547](https://github.com/HKUDS/Vibe-Trading/issues/2547) · [#2549](https://github.com/HKUDS/Vibe-Trading/issues/2549) · [#2529](https://github.com/HKUDS/Vibe-Trading/issues/2529)
+
+- **2026-12-10** 🗂️ **Research projects, plus backtest and data fixes** — Each research topic is now a project under `~/.vibe-trading/projects/`, holding its ideas (hypotheses, strategies, factors), notes, and links to the runs, theses and goals behind them. Hypotheses, the strategy store, strategy discovery and research artifacts merge into it, and their 17 research tools become two, `project` and `project_write`; the research autopilot tools are removed, and the agent writes a strategy's config and signal code itself. A Web or CLI session joins a project on its first research write; plain questions and backtests never do. Projects have a Web page, REST routes, a `vibe-trading project` command and MCP tools. Existing data is imported once into a project named "Imported", old ids keep resolving, and the old stores are left untouched. In our tests the agent chose the right first action more often (82–85% against 77–78%, and 83% against 63–71% on a held-out set) at the same input cost. Fixes: a forex book, alone or in a cross-market pool, is now stopped out at its margin level (new `stop_out_level`, default 0.5) instead of running into negative equity; Tushare daily history pages back to the start date instead of returning only the latest 2,000 rows; India broker intraday requests and correlation timelines are sized in bars; a crypto-and-equity risk X-ray no longer drops weekend moves; China futures commission overrides are charged on contract notional; average holding days are days on intraday runs; an exit-multiple terminal value is discounted at the end of the final year; and swarm nodes can resolve symbols and fetch market data again. Startup no longer contacts OKX or Yahoo, the Stooq source is removed (25 sources), the package requires Python below 3.15, and memory recall no longer matches on "on" or "no". [#2522](https://github.com/HKUDS/Vibe-Trading/pull/2522) · [#2523](https://github.com/HKUDS/Vibe-Trading/issues/2523) · [#2520](https://github.com/HKUDS/Vibe-Trading/issues/2520) · [#2472](https://github.com/HKUDS/Vibe-Trading/issues/2472)
+
+- **2026-12-09** 🧠 **Memory rebuilt around your rules and investment theses** — Cross-session memory is now plain files under `~/.vibe-trading/memory/`. `USER.md` holds your profile and rules, which the agent reads but never edits. Notes record the session and the tools that produced them. `theses/` keeps one investment thesis per instrument with a fetched entry price and 1/3/6-month reviews that use only prices up to each review date. A one-line-per-turn journal lets a new session see what you worked on last. Notes you wrote are read-only to the agent; credentials, card numbers and passport or ID numbers are refused; facts, context notes and views are marked stale after 90, 30 and 14 days; recalled memory is labelled as not evidence. On the financial-consultation questions of PersonaMem, the new memory answered about 71% correctly against 57% for the old one, and in our multi-session tests it used 13% less input. `vibe-trading memory edit` and `vibe-trading memory theses` are new. Existing notes migrate on first start, with a backup; the old scoring, decay and consolidation layer and the `VT_MEMORY*` settings are removed. [9eb6a6b97](https://github.com/HKUDS/Vibe-Trading/commit/9eb6a6b9757dd7f033003344164a1d4be5975cce) · [673ff8b8f](https://github.com/HKUDS/Vibe-Trading/commit/673ff8b8fb37732429e203ad6b4cf2fb219239c4)
+
+- **2026-12-08** 🧰 **Tools load on demand, external MCP retries and a Hong Kong screen fix** — The agent now starts from a one-line catalog of every tool and loads a tool's full definition only when it needs it; loading a skill also loads the tools it names, and `load_tools` can search the catalog by keyword. In our tests on a 16K context window a run used 43% less input and finished 36% faster, with the same answer quality on a 128K window. An external MCP server with many tools is listed on one line by short tool names. A new `readonlyTools` server setting declares tools read-only, so they can be retried after a transient error; other external tools are still never repeated within one turn. The Hong Kong `screen_market` universe no longer mixes in mainland futures contracts, and every tool parameter now has a description. [#2517](https://github.com/HKUDS/Vibe-Trading/pull/2517)
+
+- **2026-12-07** 🧹 **Leaner skill catalog and a dependency security refresh** — Four overlapping skills are merged into the skill that covers the same ground (`earnings-forecast` → `earnings-revision`, `macro-analysis` → `global-macro`, `perp-funding-basis` → `crypto-derivatives`, `sec-edgar` → `edgar-sec-filings`), leaving 87; a saved swarm spec that names an old skill should use the new name. Every skill now has a one-line English description, and on a smaller context window the system prompt lists first sentences or names only, never dropping a skill. The first `load_skill` read lists the skill's reference files, and skills no longer tell the agent to `pip install` packages. Python, Web UI, desktop and wiki dependencies are refreshed to clear open Dependabot alerts; the Python lock moves to openai 3.x. [#2507](https://github.com/HKUDS/Vibe-Trading/pull/2507) · [#2508](https://github.com/HKUDS/Vibe-Trading/pull/2508)
+
+- **2026-12-06** 🛠️ **SEC filing, strategy decay and data-tool fixes** — 8-K item reads no longer stop at a cross-reference such as "Item 9.01 of this report", find lettered headings such as "Item 9.01(d)", and end before the report's signature block. Strategy decay compares a strategy's recent Sharpe with its own baseline, and a swarm task that asks for a new file without naming it completes only once such a file is written. Beijing 920xxx codes resolve to `.BJ`, the Tushare dragon-tiger fallback reports seats as BUY/SELL, a missing Fear & Greed reading is an error instead of 0, the harmonic example tells a Bat from a Gartley, and the Compare page shows each run's volatility. [#2460](https://github.com/HKUDS/Vibe-Trading/issues/2460) · [#2486](https://github.com/HKUDS/Vibe-Trading/issues/2486) · [#2488](https://github.com/HKUDS/Vibe-Trading/issues/2488) · [#2471](https://github.com/HKUDS/Vibe-Trading/issues/2471) · [#2453](https://github.com/HKUDS/Vibe-Trading/issues/2453)
+
+- **2026-12-05** 🛠️ **Research fixes and mootdx retirement** — Report audit now checks explicit zero claims and preserves USD million/billion units. Event studies order dated observations, Clayton and Frank copulas stay accurate near independence, and Korean and Japanese kana memory queries can find matching entries. The mootdx A-share source and bundled skill are removed; saved configurations should use `auto` or another source such as `tencent`. The default A-share source order is unchanged. OpenTelemetry API is capped below 1.46 for FastAPI logging compatibility. [#2498](https://github.com/HKUDS/Vibe-Trading/issues/2498) · [#2499](https://github.com/HKUDS/Vibe-Trading/issues/2499) · [#2458](https://github.com/HKUDS/Vibe-Trading/issues/2458) · [#2463](https://github.com/HKUDS/Vibe-Trading/issues/2463) · [#2489](https://github.com/HKUDS/Vibe-Trading/issues/2489) · [218ed435c](https://github.com/HKUDS/Vibe-Trading/commit/218ed435cdb89316a3432f08c9dd124809e7f5df) · [bfc999507](https://github.com/HKUDS/Vibe-Trading/commit/bfc999507416d9b820af95da9b4f842b1fd2c790)
+
+- **2026-12-04** 🛠️ **Trade journal fixes and Pixel Office retirement** — Broker journal imports now read comma decimals such as `12,50`, convert Excel fractional times in Futu and Eastmoney exports, and infer markets from Futu symbol suffixes when the Market column is missing. Pixel Office is no longer available in the Web, CLI, API, or agent tools. [fe5ce8983](https://github.com/HKUDS/Vibe-Trading/commit/fe5ce8983) · [9761d04e8](https://github.com/HKUDS/Vibe-Trading/commit/9761d04e8ea2253ff50d25f06a174dd00b56a705)
+
+- **2026-12-03** 🛠️ **Barrier option, paper-trade and memory fixes; one Alpha Zoo universe registry**
+  Barrier option prices stay finite at volatility of 0.2% and below. Paper-trade replays keep a daily bar rejected by the OHLC check out of NAV and the price-limit base (such replays get a new bar fingerprint), and reconciliation refuses position value on a flat ledger. The Options Lab JSON export validates saved alternatives as the CSV export does, `sdm_register` stores the decay horizon it is given, and a rewritten memory drops semantic links scored against its old text. [#2500](https://github.com/HKUDS/Vibe-Trading/pull/2500) · [#2473](https://github.com/HKUDS/Vibe-Trading/issues/2473) · [#2465](https://github.com/HKUDS/Vibe-Trading/issues/2465) · [#2485](https://github.com/HKUDS/Vibe-Trading/issues/2485) · [#2493](https://github.com/HKUDS/Vibe-Trading/issues/2493)
+  Alpha Zoo universes (CSI 300, S&P 500, NIFTY 100, BTC-USDT) are declared once in a registry that the tool, REST API, CLI, runners and web forms all read. The bench and compare forms list only the universes the server offers and refuse a single-asset one, including from an old link or saved draft. [#2500](https://github.com/HKUDS/Vibe-Trading/pull/2500) · [#2428](https://github.com/HKUDS/Vibe-Trading/issues/2428)
 
 - **2026-12-02** 🚀 **v0.1.20 released** ([Release notes](https://github.com/HKUDS/Vibe-Trading/releases/tag/v0.1.20), `pip install -U vibe-trading-ai`): a rebuilt agent kernel — each session is one replayable `thread.jsonl`, so a follow-up sees the earlier tool calls and results; messages sent during a run are queued instead of refused, and a session can be forked, compacted on demand or given its own model. Answers are no longer rewritten or redacted by the grounding gate. Also a local market-data gateway with resumable history datasets, Research Lab cost and walk-forward studies on a finished backtest, an Options Lab implied-volatility surface and strategy comparison, Taiwan backtests, European and Japanese listings as data, NIFTY 100 benchmarks and OpenAlgo as the 20th broker connector (read-only). Back up `~/.vibe-trading/sessions` before the first start; benchmark, RSI/Bollinger and Alpha Zoo results change on purpose. 127 merged pull requests plus 28 landed through maintainer commits, from 35 contributors ([CHANGELOG](CHANGELOG.md)).
 
@@ -83,9 +139,6 @@
 - **2026-11-30** 🛠️ **Stooq leaves the default US chain, plus backtest, options and agent fixes** — stooq.com now answers every scripted request with a JavaScript challenge instead of CSV, so US equities fall back from Yahoo straight to Sina and the weekly loader health check no longer probes Stooq. `source="stooq"` still works when named explicitly. [#2442](https://github.com/HKUDS/Vibe-Trading/pull/2442)
   Run Detail factor attribution keeps the benchmark's opening-bar return, and Options Lab comparisons keep the shared stock position. The NIFTY 100 data-availability contract reports NSE, INR and Asia/Kolkata. `get_sec_filings` honors the requested page size, and RSSHub event scoring counts sentiment words next to curly quotes and dashes. [#2432](https://github.com/HKUDS/Vibe-Trading/pull/2432) · [#2434](https://github.com/HKUDS/Vibe-Trading/pull/2434) · [#2397](https://github.com/HKUDS/Vibe-Trading/pull/2397) · [#2405](https://github.com/HKUDS/Vibe-Trading/pull/2405) · [#2392](https://github.com/HKUDS/Vibe-Trading/pull/2392)
   Memory search with the FTS index keeps Cyrillic, Arabic and Hebrew query words. A read-only tool runs again after a write instead of returning a stale result, and an empty reply on the last iteration gets one more chance to give a final answer. [#2424](https://github.com/HKUDS/Vibe-Trading/pull/2424) · [#2411](https://github.com/HKUDS/Vibe-Trading/pull/2411) · [#2423](https://github.com/HKUDS/Vibe-Trading/pull/2423)
-
-<details>
-<summary>Earlier news</summary>
 
 - **2026-11-29** **Chat code preservation and metric-label fixes** — LaTeX normalization now leaves multi-backtick and multiline inline code unchanged. Fenced code respects the opening marker length and closes only on a standalone fence line, while unclosed streaming fences remain protected.
   English and Chinese metric labels use only declared entries, so unknown keys such as `constructor` and `toString` stay readable strings. Trading and execution logic are unchanged. [#2425](https://github.com/HKUDS/Vibe-Trading/pull/2425)
@@ -181,7 +234,7 @@
 ## ✨ Key Features
 
 <div align="center">
-<a href="assets/feature-market-research-card.svg"><img src="assets/feature-market-research-card.svg" width="50%" alt="🔍 Market Research: Explore prices, filings and ETF holdings; Value companies with DCF and peer multiples; Track earnings and schedule a premarket brief."/></a><a href="assets/feature-research-teams-card.svg"><img src="assets/feature-research-teams-card.svg" width="50%" alt="🐝 Research Teams: 31 preset teams for equities, quant, crypto and risk; Follow the bull case, bear case and risk review; Assign research tasks in Pixel Office."/></a><br/>
+<a href="assets/feature-market-research-card.svg"><img src="assets/feature-market-research-card.svg" width="50%" alt="🔍 Market Research: Explore prices, filings and ETF holdings; Value companies with DCF and peer multiples; Track earnings and schedule a premarket brief."/></a><a href="assets/feature-research-teams-card.svg"><img src="assets/feature-research-teams-card.svg" width="50%" alt="🐝 Research Teams: 31 preset teams for equities, quant, crypto and risk; Follow the bull case, bear case and risk review."/></a><br/>
 <a href="assets/feature-quant-lab-card.svg"><img src="assets/feature-quant-lab-card.svg" width="50%" alt="📊 Quant Lab: Benchmark 478 alphas across five libraries; Backtest across markets and test out of sample; Model options payoffs, Greeks and portfolio risk."/></a><a href="assets/feature-trading-portfolio-card.svg"><img src="assets/feature-trading-portfolio-card.svg" width="50%" alt="👥 Trading &amp; Portfolio: 20 broker connectors with per-broker permissions; Track paper fills or set limits for supported live trades; Replay your own trading rules with Shadow Account."/></a>
 </div>
 
@@ -198,8 +251,8 @@ Vibe-Trading turns finance questions into research reports, runnable backtests a
 | Simulate trading or replay a journal | Track daily fills and NAV in `/paper-trading`. Use `/journal` and `/shadow` in the CLI to review your trades. |
 | Combine accounts or compare allocations | Open `/portfolio` for holdings and proposed allocation changes. [Broker support](#broker-support-at-a-glance) |
 | Explore options and correlations | Open `/options` for multi-leg payoffs and Greeks, or `/correlation` for market regimes. |
-| Coordinate or repeat research | Run a [Swarm team](guides/research.md#swarm-workflows), assign work in Pixel Office or schedule a brief in `/scheduled`. |
-| Revisit research with dated evidence | Search `/research-artifacts`, compare any two revisions, and export a full series or selected comparison as JSON or Markdown. [Versioned research](guides/research.md#versioned-research-artifacts) |
+| Coordinate or repeat research | Run a [Desk team](guides/research.md#desk-workflows) or schedule a brief in `/scheduled`. |
+| Keep research in a project | Open `/projects` to see the ideas, dated notes and runs a research question has collected across sessions, compare note revisions and export them as JSON or Markdown. A Web or CLI chat joins the project its first save goes to; attach or detach it from the Web chat or with `vibe-trading project attach`. [Research projects](guides/research.md#research-projects) |
 
 For image attachments, `analyze_image` accepts browser handles such as
 `uploads/<filename>` (and legacy `agent/uploads/<filename>`), resolving them
@@ -238,11 +291,11 @@ A missing interior return or non-positive/non-finite model wealth makes the peri
 | Ground | Fetch historical bars for BTC-USDT. Check the source and dates before interpreting the result. |
 | Execute | Write the strategy and run the backtest. The run directory holds the strategy, trades and equity curve. |
 | Validate | Compare the result with buy-and-hold. Inspect turnover, drawdown and validation warnings alongside return. |
-| Revisit | Open the saved run or ask a follow-up with different parameters. You can also save a dated research conclusion and revise it when new evidence arrives. |
+| Revisit | Open the saved run or ask a follow-up with different parameters. Save the conclusion to a research project and revise it when new evidence arrives. |
 
 ## 📡 Data Sources & Smart Fallback
 
-The loader supports **27 market-data sources**. With `source: "auto"`, it infers the market from the symbol and tries the configured sources in order. A backtest retries only symbols with no bars left after price validation and aggregation. An explicit `local` source or a `local:` symbol never falls back to the network.
+The loader supports **25 market-data sources**. With `source: "auto"`, it infers the market from the symbol and tries the configured sources in order. A backtest retries only symbols with no bars left after price validation and aggregation. An explicit `local` source or a `local:` symbol never falls back to the network.
 
 | Market | How a request is filled |
 |---|---|
@@ -272,9 +325,9 @@ Yahoo `4H`/`4h` requests aggregate hourly OHLCV into four-hour bars aligned to U
 |---|---|
 | Alpha Zoo | Benchmark signals from Qlib, Alpha101, GTJA and the academic and fundamental libraries. Compare information coefficients across horizons, then check whether the result survives a walk-forward test. |
 | Backtest engines | Model A-share price limits, crypto funding or futures margin. Use a shared capital pool for a cross-market strategy and inspect the individual fills behind its returns. The Run Detail factor attribution uses the saved opening-bar benchmark return when available. |
-| Options Lab | Build a spread leg by leg. Save named alternatives to overlay their backend-computed expiry curves with distinct colors on the same spot axis, then compare return metrics. Select any two saved strategies to inspect their raw and baseline-relative spot × IV grids on one completed snapshot, using at most 201 spot points. Both strategies keep the shared stock position from that snapshot. Inspect the Greeks and see how each position responds to a change in spot price and implied volatility. Export the exact analysis request and result as JSON, or export the primary and saved-alternative expiry/scenario grids together with comparison outcomes as CSV. The `options_strategy_compare` Agent/MCP tool compares up to four strategies on a shared spot/IV grid with baseline-relative P&L. |
+| Options Lab | Build a spread leg by leg. Save named alternatives to overlay their backend-computed expiry curves with distinct colors on the same spot axis, then compare return metrics. Select any two saved strategies to inspect their raw and baseline-relative spot × IV grids on one completed snapshot. Both strategies keep the shared stock position from that snapshot. Inspect the Greeks and see how each position responds to a change in spot price and implied volatility. Export the exact analysis request and result as JSON, or export the primary and saved-alternative expiry/scenario grids together with comparison outcomes as CSV. Both exports check every successful alternative for complete, aligned grids. The `options_payoff` / `analyze_options_payoff` Agent/MCP tool compares up to six strategies on a shared spot/IV grid with baseline-relative P&L. |
 | Portfolio risk | Inspect drawdowns, estimate value at risk and expected shortfall, or use Brinson attribution to separate allocation from stock selection. Risk X-Ray reports each holding's signed contribution to portfolio volatility, including hedges that offset risk. The correlation view shows when markets start moving together. |
-| Strategy tracking | Register a strategy with its evidence and track how its Sharpe ratio or factor information coefficient changes as new results come in. |
+| Strategy tracking | Keep a strategy or factor as an idea in a research project. Backtests tagged with its id build its bench history, a decay scan flags a falling Sharpe ratio or information coefficient, and a stored strategy is recommended only on adequate, fresh regime evidence. |
 
 Risk X-Ray includes `risk_contributions` in the Agent tool response and saved JSON/Markdown reports. Components use `weight × Cov(asset return, portfolio return) / portfolio volatility`, with the same sample and annualization as total volatility. Each `assets` row names its `symbol`; `risk_contribution` is annualized decimal volatility and `contribution_pct` is in percentage points. They add up to total volatility, not portfolio return. A hedge can have a negative risk share, and another holding can exceed 100%; shares are unavailable for zero volatility or an insufficient sample. This is a historical weighted-basket diagnosis, not realized PnL attribution or a forecast. The `portfolio_risk_xray` tool does not request prices for symbols with an explicit zero weight or include them in the sample.
 
@@ -283,7 +336,7 @@ Risk X-Ray includes `risk_contributions` in the Agent tool response and saved JS
 | Feature | What you can do |
 |---|---|
 | Portfolio | Bring read-only broker holdings into one snapshot or import an extraETF export. Enter target weights to preview the value change for each holding. |
-| Paper trading | Advance a saved account one trading day and inspect fills, cash and NAV. A separate five-minute A-share research step supports caller order IDs and a deterministic cancel schedule, with partial fills preserved. [Cancellation timing and limits](agent/src/tools/paper_trade/README.md#caller-cancellation-pt-v14) are explicit; this is not a live order session. The `paper_trade_reconcile` agent/MCP tool independently checks fees, cash, positions and NAV arithmetic without market or broker access. |
+| Paper trading | Create a daily or A-share five-minute account from cash or a snapshot. Replay orders without saving, then check fills, fees, cash and NAV. [`paper_trade`](agent/src/paper/README.md) |
 | Shadow Account | Import your broker’s trade journal, inspect fees and trading habits, then compare the actual trades with a rule-based replay. |
 | Broker connections | Set up a connection in the CLI or Web and test it with a read. For supported live profiles, set symbol, order and exposure limits before enabling trading. The kill switch halts live activity. |
 
@@ -291,9 +344,9 @@ Risk X-Ray includes `risk_contributions` in the Agent tool response and saved JS
 
 | Feature | What you can do |
 |---|---|
-| Swarm and Pixel Office | Run a bull–bear investment committee or a quant research desk and inspect the workers’ reports. In Pixel Office, assign a task to a teammate and record the result on the shared board. |
+| Desk | Run a bull–bear investment committee or a quant research desk and inspect the workers’ reports. |
 | Scheduled briefs | Start from a premarket brief, an earnings tracker or a portfolio checkup. Choose a schedule and send the report to a configured channel such as Slack, Telegram or email. |
-| Research history | Search older sessions and reopen a saved run. Copy prompts or answers to the clipboard, save a dated conclusion with its evidence, and compare revisions when the investment case changes. |
+| Research history | Search older sessions and reopen a saved run. Copy prompts or answers to the clipboard, save a dated conclusion with its evidence to a research project, and compare revisions when the investment case changes. |
 | Run records | Inspect the data source, model, execution record and metric references behind a backtest. Reopen the saved trades and equity curve to check a reported figure. |
 
 <!-- BEGIN GENERATED broker-capability-matrix -->
@@ -357,7 +410,7 @@ https://github.com/user-attachments/assets/ac79426e-f3f7-4349-b0d5-d997a2725784
 
 ## 🚀 Quick Start
 
-**Terminal.** Install the package with Python 3.11+, choose a model provider in the setup wizard, then open the interactive CLI.
+**Terminal.** Install the package with Python 3.11–3.14, choose a model provider in the setup wizard, then open the interactive CLI.
 
 ```bash
 pip install vibe-trading-ai
@@ -384,11 +437,11 @@ Start `vibe-trading` for the interactive terminal. Type `/help` at the prompt to
 | Command | Use it to |
 |---|---|
 | `/model` | Switch the provider or model for the session. |
-| `/history` | Browse and resume a prior conversation. |
+| `/history` | List saved sessions. |
 | `/show <run-id>` | Inspect the results of a saved run. |
-| `/pine` | Export the current strategy as a Pine Script indicator. |
+| `/pine <run_id>` | Show the run’s existing Pine Script file. |
 
-From the shell, `vibe-trading alpha list` browses the factor libraries and `vibe-trading playbook list` shows the scheduled research templates.
+From the shell, `vibe-trading alpha list` browses the factor libraries, `vibe-trading playbook list` shows the scheduled research templates and `vibe-trading project list` shows your research projects.
 
 ### NIFTY 100 alpha benchmarking
 
@@ -404,12 +457,12 @@ missing names and data gaps are recorded in the result's `_meta`.
 
 ## 💡 Examples
 
-- **Compare stocks.** Ask “Compare AAPL and MSFT over 2024. Which month accounts for the largest gap in returns?” Resume the conversation later with `/history`.
+- **Compare stocks.** Ask “Compare AAPL and MSFT over 2024. Which month accounts for the largest gap in returns?” Resume the conversation later with `vibe-trading resume <session_id>`.
 - **Review your trades.** Use `/journal` to analyze your exported trade history, then `/shadow` to compare your trades with a rule-based alternative.
 - **Run an investment committee.** Choose a stock and follow the bull and bear cases through to the final report.
 
 ```bash
-vibe-trading --swarm-run investment_committee '{"target":"TSLA","market":"US"}'
+vibe-trading desk run investment_committee '{"target":"TSLA","market":"US"}'
 ```
 
 ## 🌐 API Server
@@ -474,7 +527,7 @@ Vibe-Trading is part of the **[HKUDS](https://github.com/HKUDS)** agent ecosyste
 | Area | Available now | Next |
 |---|---|---|
 | Paper trading | Daily accounts persist cash, fills and NAV between sessions. A separate simulation replays an A-share session in five-minute steps. | Opt-in volume-share matching ([#2128](https://github.com/HKUDS/Vibe-Trading/pull/2128), draft). |
-| Research | Run cards record metrics and evidence for a completed backtest. Dated research artifacts keep revision history and are searchable. | Structured financial facts in research artifacts ([#2164](https://github.com/HKUDS/Vibe-Trading/pull/2164), in review). |
+| Research | Run cards record metrics and evidence for a completed backtest. Research projects keep ideas, versioned notes (structured financial facts included) and the runs behind them across sessions. | Regime evidence from holdout, shadow and live stages; only backtest evidence is computed today. |
 | Options Lab | Explore multi-leg payoffs, Greeks and spot × IV scenarios; edit IV grids and check observed slices for model-price inconsistencies at `/options`. | These checks do not calibrate or certify an arbitrage-free surface. |
 
 Observed-slice diagnostics use your spot price and continuously compounded risk-free rate and dividend yield to reconstruct European call model prices. They check vertical spread bounds and butterfly convexity within each observed expiry, report incomplete or unavailable coverage, and show up to 20 findings without reducing the check counts. The grid is unchanged. Use the read-only `quantlib_call` function `volatility.diagnose_iv_surface` or `POST /options/volatility-surface/diagnostics` with the same observations and decimal rates. These are model-price checks, not executable quotes or trading advice.
@@ -593,7 +646,7 @@ Thank you to everyone who has contributed to Vibe-Trading.
 - @wavebyrd — spread and swap rates for Yahoo `=X` forex pairs (#1930), and per-cent multipliers for ICE coffee, sugar and cotton (#1944)
 - @BHhhh-123 — factor neutralisation and PCA in the quant library (#1817, landed as a port)
 - @Bortlesboat — Calmar kept finite on explosive equity paths (#1901)
-- @bygordon130-hub — Pixel Office, a shared manual research-task board, and the Turkish locale (#1616)
+- @bygordon130-hub — Turkish locale (#1616)
 - @davidalmeida90 — profit factor reported as undefined when no trade lost (#1602)
 - @DrDLyuan — the equity.csv drawdown peak seeded with initial capital (#1818)
 - @Emad211 — per-channel configuration, custom providers and the Persian locale (#1264)
@@ -845,3 +898,13 @@ Vibe-Trading is research and trading software. It is not investment advice, hold
 ## License
 
 MIT License — see [LICENSE](LICENSE)
+
+## Star History
+
+<a href="https://www.star-history.com/#HKUDS/Vibe-Trading&amp;Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=HKUDS/Vibe-Trading&amp;type=Date&amp;theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=HKUDS/Vibe-Trading&amp;type=Date" />
+    <img alt="Vibe-Trading Star History" src="https://api.star-history.com/svg?repos=HKUDS/Vibe-Trading&amp;type=Date" />
+  </picture>
+</a>

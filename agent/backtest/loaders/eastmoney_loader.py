@@ -21,12 +21,11 @@ from typing import Dict, List, Optional
 import pandas as pd
 
 from backtest.loaders import eastmoney_client
-from backtest.loaders._symbol_utils import _is_etf_listed
-from backtest.loaders.additive_conversion import convert_additive_to_multiplicative
+from backtest.loaders.additive_conversion import _fetch_equity_bars
 from backtest.loaders.base import (
-    RAW_CACHE_FIELDS,
     cached_loader_fetch,
-    stamp_raw,
+    is_intraday_interval,
+    label_intraday_bars,
     validate_date_range,
     wants_raw,
 )
@@ -112,87 +111,14 @@ class DataLoader:
         raw = wants_raw(adjustment)
 
         self.fetch_errors = {}
-        result: Dict[str, pd.DataFrame] = {}
-        for code in codes:
-            from .acquisition import source_deadline
-            import time
-
-            until = source_deadline.get()
-            if until is not None and time.monotonic() >= until:
-                self.fetch_errors[code] = "request_deadline"
-                continue
-            if raw and not _is_a_share(code):
-                self.fetch_errors[code] = "adjustment_unsupported"
-                continue
-            try:
-                if raw:
-                    # The same entry the #1541 companion below reads and writes.
-                    unadjusted = stamp_raw(cached_loader_fetch(
-                        source=self.name,
-                        symbol=code,
-                        timeframe=interval,
-                        start_date=start_date,
-                        end_date=end_date,
-                        fields=list(RAW_CACHE_FIELDS),
-                        fetch=lambda code=code: self._fetch_one(
-                            code, start_date, end_date, interval, fqt=0
-                        ),
-                    ))
-                    if unadjusted is not None:
-                        result[code] = unadjusted
-                    continue
-                df = cached_loader_fetch(
-                    source=self.name,
-                    symbol=code,
-                    timeframe=interval,
-                    start_date=start_date,
-                    end_date=end_date,
-                    fields=None,
-                    # Older US frames may contain bars for a fuzzy ticker match.
-                    source_revision="us-exact-secid-v1" if code.rpartition(".")[2].strip().upper() == "US" else None,
-                    fetch=lambda code=code: self._fetch_one(
-                        code, start_date, end_date, interval
-                    ),
-                )
-                if df is not None and not df.empty and _is_a_share(code) and not _is_etf_listed(code):
-                    # #1541: fqt=1 is dividend-additive and cannot serve
-                    # returns; convert to the multiplicative convention when
-                    # the fqt=0 companion supports it.
-                    raw_df = None
-                    try:
-                        raw_df = cached_loader_fetch(
-                            source=self.name,
-                            symbol=code,
-                            timeframe=interval,
-                            start_date=start_date,
-                            end_date=end_date,
-                            fields=["raw"],
-                            fetch=lambda code=code: self._fetch_one(
-                                code, start_date, end_date, interval, fqt=0
-                            ),
-                        )
-                    except Exception as exc:  # noqa: BLE001 - degrade to additive
-                        logger.warning(
-                            "eastmoney fqt=0 companion fetch failed for %s, serving additive: %s",
-                            code,
-                            exc,
-                        )
-                    converted = convert_additive_to_multiplicative(raw_df, df)
-                    if converted is not None:
-                        converted.attrs = {
-                            **getattr(df, "attrs", {}),
-                            "adjustment": "split_dividend",
-                        }
-                        result[code] = converted
-                        continue
-                if df is not None and not df.empty:
-                    result[code] = df
-            except Exception as exc:  # noqa: BLE001 - one bad symbol must not abort
-                from .base import acquisition_error_kind
-
-                self.fetch_errors[code] = acquisition_error_kind(exc)
-                logger.warning("eastmoney failed for %s: %s", code, exc)
-        return result
+        return _fetch_equity_bars(
+            codes, start_date, end_date, interval, source=self.name, errors=self.fetch_errors,
+            raw=raw, is_a_share=_is_a_share, cache=cached_loader_fetch,
+            adjusted_fetch=lambda code: self._fetch_one(code, start_date, end_date, interval),
+            raw_fetch=lambda code: self._fetch_one(code, start_date, end_date, interval, fqt=0),
+            # Older US frames may contain bars for a fuzzy ticker match.
+            revision=lambda code: "us-exact-secid-v1" if code.rpartition(".")[2].strip().upper() == "US" else None,
+        )
 
     def _fetch_one(
         self, code: str, start_date: str, end_date: str, interval: str, fqt: int = 1,
@@ -219,14 +145,26 @@ class DataLoader:
         if not secid:
             return None
 
+        intraday = is_intraday_interval(interval)
+        # Intraday labels are Beijing wall time for every market, so a US
+        # session runs past Beijing midnight: fetch a day either side and let
+        # label_intraday_bars clip to the exchange's own local days.
+        margin = pd.Timedelta(days=1 if intraday else 0)
         rows = eastmoney_client.fetch_kline(
             secid,
             klt=klt,
             fqt=fqt,
-            beg=_to_compact_date(start_date),
-            end=_to_compact_date(end_date),
+            beg=_to_compact_date(str((pd.Timestamp(start_date) - margin).date())),
+            end=_to_compact_date(str((pd.Timestamp(end_date) + margin).date())),
         )
-        return self._frame_from_rows(rows)
+        frame = self._frame_from_rows(rows)
+        if frame is None or not intraday:
+            return frame
+        frame = label_intraday_bars(
+            frame, source=self.name, code=code, interval=interval,
+            start_date=start_date, end_date=end_date,
+        )
+        return frame if not frame.empty else None
 
     @staticmethod
     def _frame_from_rows(rows: List[dict]) -> Optional[pd.DataFrame]:

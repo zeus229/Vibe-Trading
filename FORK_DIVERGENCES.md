@@ -1,6 +1,38 @@
 # Fork divergences from HKUDS/Vibe-Trading
 
-Last deployed upstream sync: 2026-12-03, upstream v0.1.20 `7ee39fc034287a390dc6e5da4b6095f779660f2b`, fork PR #103, original deployment `a41d8b75b53b8b339aa24fa94919484039900e96` (now rollback; see current production below). Older entries below are historical, not current deployment or pending-work instructions.
+Latest upstream sync: v0.1.21 (2026-12-21, next section). Previous deployed sync: 2026-12-03, upstream v0.1.20 `7ee39fc034287a390dc6e5da4b6095f779660f2b`, fork PR #103, original deployment `a41d8b75b53b8b339aa24fa94919484039900e96` (now rollback; see current production below). Older entries below are historical, not current deployment or pending-work instructions.
+
+## Sync to upstream v0.1.21 (2026-12-21)
+
+Upstream tag `v0.1.21` = `8f0b16649b0f65b907e56e75d557acc45e01443b` merged over fork main `58121dce`
+(22 conflicts). Four later upstream fixes were added on purpose: `4cec47753` and `bcb9bd798` (redact
+terminal reasons and restrict runtime logs), `d3dae2809` and `ccdee75b0` (client setup off the event
+loop, clean release of cancelled sessions). Nothing else from upstream main was taken.
+
+**Ancestry is not recorded in this branch.** The identity-checked publisher recreates commits one by one
+and refuses signed ones, so the merge was published as fork commits with a verified tree. Before the next
+sync, record the base locally with `git merge -s ours v0.1.21` on top of main, then merge the new tag.
+
+`.github/workflows` stays at the previous fork version: the maintenance token cannot change workflows and
+GitHub Actions is disabled in this fork.
+
+Kept, and where it now lives:
+
+- **ARS-native portfolio.** Upstream now discards any stored snapshot whose USD total does not reconcile.
+  `store._reconciled_capture` reconciles sources with `native_currency` in their own unit through
+  `changes.native_receipt_matches`, with the same strictness. `analysis_context` skips the FX checks only
+  for snapshots with native totals. Snapshots stored before this version stay hidden until one refresh.
+- **Risk X-Ray.** `_closes_frame` was replaced by upstream `_price_panel`. Asistente Casa history passes no
+  `observed` panel: one BYMA calendar means a missing bar is a gap and must keep breaking returns. The
+  sealed daily risk (PR #106) also keeps its explicit gaps.
+- **Sealed reports.** Registry scope, pagination, attestation and daily risk are unchanged. A sealed turn
+  has no memory store, never detaches work to the background and refuses background wake turns.
+- PPI scope and calculator, `.BA` and ISIN identity locks, observed-call evidence, evidence retention,
+  verified PDF bytes and the PDFium lock (PR #107), web-reader deadlines, forwarded IPs, Nexo link.
+
+Runtime settings for this host: `VIBE_TRADING_PAPER_AUTO_SETTLE=0` and `VIBE_TRADING_BACKGROUND_WAKE=0`
+in the Vibe Home `.env`. The scheduler was already enabled by the owner; upstream migrates the legacy job
+paused. The `VT_MEMORY*` variables are ignored since this version.
 
 ## Current production and administrative closure (2026-12-09)
 

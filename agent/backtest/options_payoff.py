@@ -14,7 +14,6 @@ import numpy as np
 from backtest.engines.options_portfolio import bs_price
 
 _BREAKEVEN_TOLERANCE = 1e-9
-_DEFAULT_GRID_POINTS = 2001
 
 
 @dataclass(frozen=True)
@@ -366,38 +365,6 @@ def expiry_payoff(
     )
 
 
-def default_spot_grid(
-    center: float,
-    half_width_pct: float = 0.5,
-    points: int = _DEFAULT_GRID_POINTS,
-) -> np.ndarray:
-    """Build a symmetric non-negative display grid around an entry spot.
-
-    Args:
-        center: Positive central spot.
-        half_width_pct: Fraction of ``center`` added to and subtracted from the
-            bounds.
-        points: Number of points, at least two.
-
-    Returns:
-        Increasing NumPy spot grid.
-
-    Raises:
-        ValueError: If a parameter is non-finite or outside its valid range.
-    """
-    if not np.isfinite(center) or center <= 0:
-        raise ValueError("center must be positive and finite")
-    if not np.isfinite(half_width_pct) or half_width_pct <= 0:
-        raise ValueError("half_width_pct must be positive and finite")
-    if isinstance(points, bool) or not isinstance(points, (int, np.integer)):
-        raise ValueError("points must be an integer")
-    if points < 2:
-        raise ValueError("points must be at least 2")
-    lower = max(center * (1.0 - half_width_pct), 0.0)
-    upper = center * (1.0 + half_width_pct)
-    return np.linspace(lower, upper, int(points))
-
-
 def scenario_grid(
     legs: list[OptionLeg],
     spot_grid: np.ndarray,
@@ -471,42 +438,3 @@ def scenario_grid(
                 )
             grid[iv_row, spot_col] = marked_value - entry_cost + underlying_qty * multiplier * (spot_now - entry_spot)
     return grid
-
-
-def bull_call_spread(lower_strike: float, upper_strike: float, qty: int = 1) -> list[OptionLeg]:
-    """Build a long lower-strike/short upper-strike call spread."""
-    if upper_strike <= lower_strike:
-        raise ValueError("upper strike must sit above lower strike")
-    if isinstance(qty, bool) or not isinstance(qty, (int, np.integer)) or qty <= 0:
-        raise ValueError("qty must be positive")
-    return [
-        OptionLeg("call", lower_strike, qty),
-        OptionLeg("call", upper_strike, -qty),
-    ]
-
-
-def long_straddle(strike: float, qty: int = 1) -> list[OptionLeg]:
-    """Build a long call plus long put at the same strike."""
-    if isinstance(qty, bool) or not isinstance(qty, (int, np.integer)) or qty <= 0:
-        raise ValueError("qty must be positive")
-    return [OptionLeg("call", strike, qty), OptionLeg("put", strike, qty)]
-
-
-def iron_condor(
-    put_wing: float,
-    put_body: float,
-    call_body: float,
-    call_wing: float,
-    qty: int = 1,
-) -> list[OptionLeg]:
-    """Build a defined-risk short iron condor."""
-    if not (put_wing < put_body < call_body < call_wing):
-        raise ValueError("strikes must nest as put_wing < put_body < call_body < call_wing")
-    if isinstance(qty, bool) or not isinstance(qty, (int, np.integer)) or qty <= 0:
-        raise ValueError("qty must be positive")
-    return [
-        OptionLeg("put", put_wing, qty),
-        OptionLeg("put", put_body, -qty),
-        OptionLeg("call", call_body, -qty),
-        OptionLeg("call", call_wing, qty),
-    ]

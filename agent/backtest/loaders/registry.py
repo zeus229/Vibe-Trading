@@ -43,12 +43,10 @@ VALID_SOURCES: set[str] = {
     "akshare",
     "baostock",
     "tencent",
-    "mootdx",
     "ccxt",
     "futu",
     "eastmoney",
     "sina",
-    "stooq",
     "yahoo",
     "finnhub",
     "alphavantage",
@@ -108,12 +106,10 @@ def _ensure_registered() -> None:
             "backtest.loaders.akshare_loader",
             "backtest.loaders.baostock_loader",
             "backtest.loaders.tencent_loader",
-            "backtest.loaders.mootdx_loader",
             "backtest.loaders.ccxt_loader",
             "backtest.loaders.futu",
             "backtest.loaders.eastmoney_loader",
             "backtest.loaders.sina_loader",
-            "backtest.loaders.stooq_loader",
             "backtest.loaders.yahoo_loader",
             "backtest.loaders.finnhub_loader",
             "backtest.loaders.alphavantage_loader",
@@ -173,17 +169,12 @@ def is_no_network_fallback_source(source: str) -> bool:
 
 # Chains are ordered by IP-ban risk first (lighter, throttle-tolerant public
 # endpoints lead; key-gated REST and rate-limit-prone sources trail), then by
-# data quality. Eastmoney/Sina/Stooq/Yahoo are unauthenticated public sources
+# data quality. Eastmoney/Sina/Yahoo are unauthenticated public sources
 # that must be politely throttled; Finnhub/AlphaVantage/Tiingo/FMP are key-gated
 # REST fallbacks placed deeper in the chain.
 FALLBACK_CHAINS: dict[str, list[str]] = {
     "a_share": [
         "tencent",
-        # mootdx retired from the default chain 2026-10-08: the TDX quote
-        # servers stopped answering the client protocol mootdx/tdxpy speak
-        # (2026-07, mootdx/mootdx#157) and upstream is dormant, so the slot
-        # only cost ~10s of dead time per miss. The loader stays registered
-        # for explicit source="mootdx" use. See HKUDS/Vibe-Trading#1729.
         "eastmoney",
         "baostock",
         "yahoo",
@@ -192,10 +183,6 @@ FALLBACK_CHAINS: dict[str, list[str]] = {
         "local",
     ],
     "us_equity": [
-        # stooq retired from the default chain 2026-11-30: every non-browser
-        # request now gets a JavaScript proof-of-work challenge page instead
-        # of CSV, from GitHub runners and a second network alike. The
-        # loader stays registered for explicit source="stooq" use.
         "yahoo",
         "sina",
         "eastmoney",
@@ -357,19 +344,6 @@ _COMPARABLE_CALIBERS = frozenset(
 #: Unlike a mixed basket, this is a defect of the series itself: it needs a
 #: warning even when every symbol in the run came from the one source.
 _ADDITIVE_CALIBERS = frozenset({"split_dividend_additive"})
-
-
-def market_has_corporate_actions(market: str) -> bool:
-    """Whether prices in ``market`` depend on a split/dividend adjustment.
-
-    Args:
-        market: A market name as ``_detect_market`` returns it.
-
-    Returns:
-        False for the markets stamped "na" and for price indices, True for
-        every other market, so an unrecognized one is assumed to need it.
-    """
-    return market not in _NA_CALIBER_MARKETS and market not in _INDEX_CALIBER_MARKETS
 
 
 def frame_caliber(frame: object, source: str, market: str | None = None, symbol: str | None = None) -> str:
@@ -542,6 +516,29 @@ def get_source_order_override(market: str) -> list[str] | None:
     return override[:] if override is not None else None
 
 
+def normalize_saved_source_order(market: str, parsed: list[str]) -> list[str]:
+    """Migrate historical orders before validating them against today's chain.
+
+    Args:
+        market: Market owning the saved order.
+        parsed: Entries from storage, never a newly submitted order.
+
+    Returns:
+        Migrated copy, still subject to strict permutation validation.
+    """
+    order = parsed.copy()
+    default = get_default_source_order(market)
+    # Older settings had to include Gildata to save any custom order.
+    # Preserve the remaining order without treating that as consent.
+    if market in {"a_share", "hk_equity", "index"} and order.count("gildata") == 1:
+        order.remove("gildata")
+    # Migrate a complete pre-Yahoo mainland ordering without discarding
+    # the user's relative priorities. Arbitrary missing sources still fail.
+    if market == "a_share" and sorted(order) == sorted(s for s in default if s != "yahoo"):
+        order.insert(order.index("local"), "yahoo")
+    return order
+
+
 def refresh_source_order_overrides() -> None:
     """Apply ``MARKET_DATA_ORDER_*`` env values onto :data:`FALLBACK_CHAINS`.
 
@@ -571,14 +568,7 @@ def refresh_source_order_overrides() -> None:
     for market, default in _DEFAULT_CHAINS.items():
         raw = snapshot[source_order_env_var(market)]
         order = parse_source_order(raw) if raw else []
-        # Older settings had to include Gildata to save any custom order.
-        # Preserve the remaining order without treating that as consent.
-        if market in {"a_share", "hk_equity", "index"} and order.count("gildata") == 1:
-            order.remove("gildata")
-        # Migrate a complete pre-Yahoo mainland ordering without discarding
-        # the user's relative priorities. Arbitrary missing sources still fail.
-        if market == "a_share" and sorted(order) == sorted(s for s in default if s != "yahoo"):
-            order.insert(order.index("local"), "yahoo")
+        order = normalize_saved_source_order(market, order)
         if order and is_valid_source_order(market, order):
             FALLBACK_CHAINS[market] = order[:]
             _ACTIVE_SOURCE_ORDER_OVERRIDES[market] = order[:]

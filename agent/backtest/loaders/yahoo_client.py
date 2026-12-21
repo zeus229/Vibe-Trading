@@ -36,6 +36,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import requests
 
+from src.utils.numeric import optional_float
 from backtest.loaders._http import (
     resolve_min_interval,
     throttled_get,
@@ -167,6 +168,8 @@ def get_chart(
     period1: Optional[int] = None,
     period2: Optional[int] = None,
     range_: Optional[str] = None,
+    meta_out: Optional[Dict[str, Any]] = None,
+    native_quotes: bool = False,
 ) -> List[Dict[str, Any]]:
     """Fetch OHLCV bars from the v8 chart endpoint as ascending rows.
 
@@ -182,6 +185,9 @@ def get_chart(
         period1: Inclusive start as epoch seconds, or ``None``.
         period2: Exclusive end as epoch seconds, or ``None``.
         range_: Relative range string; takes precedence over period1/period2.
+        native_quotes: Keep split-adjusted quotes without applying dividend factors. Return events in meta_out.
+        meta_out: When given, receives ``exchange_timezone``: the IANA zone
+            the chart meta declares for the instrument's exchange.
 
     Returns:
         ``(rows, currency)`` where ``rows`` is an ascending list of
@@ -214,14 +220,25 @@ def get_chart(
         min_interval=_min_interval(),
         params=params,
     )
-    return _parse_chart(payload, yahoo_symbol)
+    if native_quotes:
+        if meta_out is None:
+            raise ValueError("Native quotes require event metadata")
+        result = ((payload.get("chart") or {}).get("result") or [{}])[0]
+        meta_out["events"] = result.get("events") or {}
+        meta_out["symbol"] = (result.get("meta") or {}).get("symbol")
+        (result.get("indicators") or {}).pop("adjclose",None)
+    return _parse_chart(payload, yahoo_symbol, meta_out)
 
 
 _GBP_PENCE_CURRENCY = "GBp"
 
 
-def _parse_chart(payload: Any, yahoo_symbol: str) -> Tuple[List[Dict[str, Any]], str]:
+def _parse_chart(
+    payload: Any, yahoo_symbol: str, meta_out: Optional[Dict[str, Any]] = None
+) -> Tuple[List[Dict[str, Any]], str]:
     """Convert a v8 chart payload into ascending OHLCV row dicts.
+
+    ``meta_out``, when given, receives the exchange zone the meta declares.
 
     Returns:
         ``(rows, currency)``: rows as in :func:`get_chart`, plus the quote
@@ -239,6 +256,8 @@ def _parse_chart(payload: Any, yahoo_symbol: str) -> Tuple[List[Dict[str, Any]],
         return [], ""
     result = results[0] or {}
     currency = (result.get("meta") or {}).get("currency") or ""
+    if meta_out is not None:
+        meta_out["exchange_timezone"] = (result.get("meta") or {}).get("exchangeTimezoneName") or None
 
     timestamps = result.get("timestamp") or []
     quotes = (((result.get("indicators") or {}).get("quote")) or [{}])[0] or {}
@@ -262,7 +281,7 @@ def _parse_chart(payload: Any, yahoo_symbol: str) -> Tuple[List[Dict[str, Any]],
         ratio = _adjust_ratio(_at(adjclose_series, index), values["close"])
         row: Dict[str, Any] = {"trade_date": ts}
         for field in _QUOTE_FIELDS:
-            value = _to_float(values[field])
+            value = optional_float(values[field])
             if value is not None and field != "volume" and ratio is not None:
                 value *= ratio
             row[field] = value
@@ -283,24 +302,14 @@ def _adjust_ratio(adj_close: Any, raw_close: Any) -> Optional[float]:
     A ratio that is missing, non-numeric, or wildly off (a bad tick, not a
     corporate action) must not corrupt the bar; raw is the safer fallback.
     """
-    adj = _to_float(adj_close)
-    raw = _to_float(raw_close)
+    adj = optional_float(adj_close)
+    raw = optional_float(raw_close)
     if adj is None or raw is None or raw <= 0 or adj <= 0:
         return None
     ratio = adj / raw
     if not 0.01 <= ratio <= 100:
         return None
     return ratio
-
-
-def _to_float(value: Any) -> Optional[float]:
-    """Coerce a Yahoo numeric (or ``None``) to ``float``, ``None`` on failure."""
-    if value is None:
-        return None
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None
 
 
 def get_quote_summary(symbol: str, modules: List[str]) -> Dict[str, Any]:
