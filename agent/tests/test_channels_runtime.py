@@ -14,10 +14,8 @@ from src.channels.bus.queue import MessageBus
 from src.channels.manager import ChannelManager
 from src.channels.registry import discover_channel_names, inspect_channels
 from src.config.schema import ChannelsConfig
-from src.channelsui.cli_apps_api import normalize_cli_app_mentions
+from src.channelsui.mentions import normalize_mentions
 from src.channelsui.gateway_services import build_gateway_services
-from src.channelsui.mcp_presets_api import normalize_mcp_preset_mentions
-from src.channelsui.transcription_ws import webui_transcription_event
 from src.product.goals import goal_state_ws_blob
 from src.session.models import Message, Session
 from src.session.models import SessionBusyError
@@ -286,8 +284,8 @@ def test_websocket_compatibility_helpers_have_structured_behavior() -> None:
         "active_goals": [{"goal_id": "g1"}],
         "completed_goals": [],
     }
-    assert normalize_cli_app_mentions("@codex, terminal") == ["codex", "terminal"]
-    assert normalize_mcp_preset_mentions(["@research", "market"]) == ["research", "market"]
+    assert normalize_mentions("@codex, terminal") == ["codex", "terminal"]
+    assert normalize_mentions(["@research", "market"]) == ["research", "market"]
 
 
 def test_gateway_services_adapt_session_service_for_hydration() -> None:
@@ -298,15 +296,6 @@ def test_gateway_services_adapt_session_service_for_hydration() -> None:
     row = gateway.session_manager.read_session_file(session.session_id)
 
     assert row["metadata"] == {"active_goal": {"goal_id": "g1"}}
-
-
-def test_transcription_event_returns_structured_error() -> None:
-    async def scenario() -> None:
-        event, payload = await webui_transcription_event({"type": "transcribe_audio"})
-        assert event == "error"
-        assert "not configured" in payload["detail"]
-
-    asyncio.run(scenario())
 
 
 def test_save_base64_data_url_decodes_and_limits_size(tmp_path: Path) -> None:

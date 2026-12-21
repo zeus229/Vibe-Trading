@@ -8,6 +8,7 @@ from src.portfolio import service as portfolio_service
 from src.portfolio.service import PortfolioService
 from src.portfolio.store import PortfolioStore
 from src.trading import connections as trading_connections
+from src.trading import verification as trading_verification
 from src.trading.types import TradingProfile
 
 
@@ -30,6 +31,7 @@ def test_native_account_separates_unsettled_cash(tmp_path, monkeypatch):
     # modules, so patch both call sites used by this isolated local-plugin fixture.
     monkeypatch.setattr(portfolio_service, "profile_by_id", _profile_by_id)
     monkeypatch.setattr(trading_connections, "profile_by_id", _profile_by_id)
+    monkeypatch.setattr(trading_verification, "profile_by_id", _profile_by_id)
     monkeypatch.setattr(portfolio_config, "profile_by_id", _profile_by_id)
     monkeypatch.setattr(portfolio_config, "list_profiles", lambda: [profile])
 
@@ -114,6 +116,7 @@ def _refresh_with_account(tmp_path, monkeypatch, account, *, source_pnl=None):
     resolver = lambda profile_id: profile if profile_id == profile.id else (_ for _ in ()).throw(ValueError(profile_id))
     monkeypatch.setattr(portfolio_service, "profile_by_id", resolver)
     monkeypatch.setattr(trading_connections, "profile_by_id", resolver)
+    monkeypatch.setattr(trading_verification, "profile_by_id", resolver)
     monkeypatch.setattr(portfolio_config, "profile_by_id", resolver)
     monkeypatch.setattr(portfolio_config, "list_profiles", lambda: [profile])
     settings = PortfolioSettingsStore(tmp_path / "portfolio.json")
@@ -181,3 +184,34 @@ def test_native_unrealized_pnl_reaches_agent_context_unchanged(tmp_path, monkeyp
     row = context["holdings_native"]["ARS"][0]
     # Price 700 and cost 600 must NOT synthesize +100 when source P&L is null.
     assert row["unrealized_pnl_native"] == source_pnl
+
+
+def test_native_snapshot_can_be_pinned_across_refreshes_and_rejects_tampering(tmp_path, monkeypatch):
+    """The store reconciles native totals itself, since no FX rate can vouch for them."""
+    import json
+    import sqlite3
+
+    service, first = _refresh_with_account(tmp_path, monkeypatch, {
+        "portfolio_value": "1000", "cash": "300", "currency": "ARS",
+    })
+    second = service.refresh()
+    assert service.analysis_context()["snapshot_id"] == second["snapshot_id"]
+    pinned = service.analysis_context(snapshot_id=first["snapshot_id"])
+    assert pinned["read_identity"]["mode"] == "pinned"
+    assert pinned["totals"]["native_by_currency"] == {"ARS": 1000.0}
+    assert pinned["holdings_native"]["ARS"][0]["market_value_native"] == 700.0
+
+    path = tmp_path / "portfolio.sqlite3"
+
+    def tamper(edit):
+        payload = json.loads(json.dumps(second))
+        edit(payload)
+        with sqlite3.connect(path) as db:
+            db.execute("UPDATE portfolio_snapshots SET payload=? WHERE id=?", (json.dumps(payload), second["snapshot_id"]))
+        return service.latest()
+
+    assert tamper(lambda p: None) is not None
+    assert tamper(lambda p: p["totals"]["native_by_currency"].update(ARS=1001.0)) is None
+    assert tamper(lambda p: p["positions"][0].update(market_value_native=701.0)) is None
+    assert tamper(lambda p: p["positions"][0].update(native_currency="USD")) is None
+    assert tamper(lambda p: p["accounts"][0].update(cash_native=299.0)) is None

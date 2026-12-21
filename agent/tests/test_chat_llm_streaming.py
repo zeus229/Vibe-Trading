@@ -389,77 +389,6 @@ def test_only_explicit_provider_waiting_reaches_activity_callback():
     assert response.content == "final"
 
 
-@pytest.mark.parametrize("stop", ["node_deadline", "turn_cancel"])
-@pytest.mark.parametrize("status", [429, 500])
-def test_sdk_retry_wait_ends_with_supervised_stream(stop, status):
-    """Use SDK attempts on the wire to detect retries after the caller stops.
-
-    Args:
-        stop: Signal that stops the caller while the SDK is backing off.
-        status: HTTP response status that triggers the SDK retry.
-    """
-    import time
-
-    import httpx
-
-    from src.providers.adapters.openai import ChatOpenAIWithReasoning
-    from src.swarm.node import NodeModel, NodeStop
-
-    attempts = []
-    workers = []
-    first_attempt = threading.Event()
-    cancel = threading.Event()
-    retry_after = 0.5
-
-    def respond(request):
-        attempts.append(time.monotonic() - started)
-        workers.append(threading.current_thread())
-        first_attempt.set()
-        return httpx.Response(status, headers={"retry-after": str(retry_after)})
-
-    with httpx.Client(transport=httpx.MockTransport(respond)) as transport:
-        adapter = ChatOpenAIWithReasoning(
-            model="gpt-test", api_key="offline", base_url="https://example.invalid/v1",
-            http_client=transport, max_retries=2,
-        )
-        client = _client(adapter)
-        messages = [{"role": "user", "content": "Hi"}]
-
-        def cancel_turn():
-            if first_attempt.wait(2):
-                time.sleep(0.05)
-                cancel.set()
-
-        started = time.monotonic()
-        if stop == "node_deadline":
-            node_stop = NodeStop(None, 0.2)
-            model = NodeModel(client, node_stop, lambda *args: None, None)
-            try:
-                model.stream_chat(messages, timeout=None, idle_timeout_s=None,
-                                  on_text_chunk=lambda _: None, should_cancel=node_stop.is_set)
-            except ProviderStreamError as error:
-                assert "timeout" in str(error)
-            assert node_stop.expired
-        else:
-            canceller = threading.Thread(target=cancel_turn)
-            canceller.start()
-            try:
-                assert not client.stream_chat(messages, should_cancel=cancel.is_set).content
-            finally:
-                canceller.join()
-        caller_elapsed = time.monotonic() - started
-        assert workers
-        workers[0].join(2)
-        worker_elapsed = time.monotonic() - started
-
-    print(f"{stop} HTTP {status}: caller={caller_elapsed:.3f}s worker={worker_elapsed:.3f}s "
-          f"attempts={[round(offset, 3) for offset in attempts]}")
-    assert caller_elapsed < retry_after
-    assert len(attempts) == 1
-    assert not workers[0].is_alive()
-    assert worker_elapsed < retry_after
-
-
 @pytest.mark.parametrize("stream", [False, True])
 def test_sdk_retry_coverage_is_preserved(stream):
     """Check two consecutive retries, including 409 and an explicit retry header.
@@ -502,6 +431,42 @@ def test_sdk_retry_coverage_is_preserved(stream):
         assert request([{"role": "user", "content": "Hi"}], timeout=2).content == "hello"
 
     assert len(requests) == 3
+
+
+def test_sdk_retry_wait_can_interrupt_before_resending():
+    """A stopped stream must not issue the next SDK attempt."""
+    import httpx
+
+    from src.providers.adapters.openai import ChatOpenAIWithReasoning
+    from src.providers.stream_guard import StreamInterrupted, _stream_retry_wait
+
+    requests = []
+    delays = []
+
+    def respond(request):
+        requests.append(request)
+        return httpx.Response(429, headers={"retry-after-ms": "250"})
+
+    def stop(delay):
+        delays.append(delay)
+        raise StreamInterrupted("cancelled")
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as transport:
+        adapter = ChatOpenAIWithReasoning(
+            model="gpt-test", api_key="offline", base_url="https://example.invalid/v1",
+            http_client=transport, max_retries=2,
+        )
+        token = _stream_retry_wait.set(stop)
+        try:
+            with pytest.raises(StreamInterrupted, match="cancelled"):
+                adapter.root_client.chat.completions.create(
+                    model="gpt-test", messages=[{"role": "user", "content": "Hi"}], stream=True,
+                )
+        finally:
+            _stream_retry_wait.reset(token)
+
+    assert delays == [0.25]
+    assert len(requests) == 1
 
 
 @pytest.mark.parametrize("adapter_kind", ["compatible", "native"])
@@ -597,6 +562,26 @@ def test_only_complete_tool_arguments_can_execute(metadata, args, valid):
             parse_response(chunk)
     cancelled = parse_response(chunk, cancelled=True)
     assert not cancelled.has_tool_calls and cancelled.finish_reason == "stop"
+
+
+def test_a_repeated_tool_call_id_is_refused_before_dispatch():
+    """Two calls sharing one ID cannot both be answered in the next request (#2541)."""
+    calls = [
+        {"id": "dup", "index": 0, "name": "read_file", "args": '{"path": "a.txt"}'},
+        {"id": "dup", "index": 1, "name": "read_file", "args": '{"path": "b.txt"}'},
+    ]
+    chunk = AIMessageChunk(content="", response_metadata={"finish_reason": "tool_calls"}, tool_call_chunks=calls)
+    with pytest.raises(ValueError, match="repeated a tool-call ID"):
+        parse_response(chunk)
+    fake = _FakeStreamingLLM([chunk])
+    with pytest.raises(ProviderStreamError, match="repeated a tool-call ID") as raised:
+        _client(fake).stream_chat([{"role": "user", "content": "Hi"}])
+    assert raised.value.retryable
+    assert not parse_response(chunk, cancelled=True).has_tool_calls
+    distinct = AIMessageChunk(content="", response_metadata={"finish_reason": "tool_calls"}, tool_call_chunks=[
+        {**calls[0], "id": "one"}, {**calls[1], "id": "two"},
+    ])
+    assert [call.id for call in parse_response(distinct).tool_calls] == ["one", "two"]
 
 
 @pytest.mark.parametrize("cancel", [False, True])

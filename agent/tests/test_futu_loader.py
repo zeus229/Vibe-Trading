@@ -1,7 +1,7 @@
 """Tests for FutuLoader — all Futu API calls are mocked.
 
-futu-api is not installed in CI, so we stub ``sys.modules['futu']`` before
-importing the loader.  Every external call goes through the stub.
+futu-api is not installed in CI, so we stub ``sys.modules['futu']`` inside
+each loader test.  Every external call goes through the stub.
 """
 
 from __future__ import annotations
@@ -12,9 +12,13 @@ from unittest.mock import MagicMock
 import pandas as pd
 import pytest
 
+from backtest.loaders._hk_minutes import _close_labelled, _daily_shares, _reconcile_volume
+from backtest.loaders.base import NoAvailableSourceError, _read_loader_cache_frame, _write_loader_cache_frame
+from tests.loader_contract import assert_loader_contract
+
 
 # ---------------------------------------------------------------------------
-# Stub futu before importing loader
+# Define the test-local futu stub
 # ---------------------------------------------------------------------------
 
 
@@ -33,7 +37,6 @@ class _KLType:
 _futu_stub = MagicMock()
 _futu_stub.RET_OK = 0
 _futu_stub.KLType = _KLType
-sys.modules.setdefault("futu", _futu_stub)
 
 from backtest.loaders.futu import (  # noqa: E402
     FutuLoader,
@@ -41,8 +44,6 @@ from backtest.loaders.futu import (  # noqa: E402
     _to_futu_symbol,
     _to_futu_ktype,
 )
-from tests.loader_contract import assert_loader_contract
-from backtest.loaders.base import NoAvailableSourceError  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -50,8 +51,9 @@ from backtest.loaders.base import NoAvailableSourceError  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
-def reset_futu_mock():
+def reset_futu_mock(monkeypatch):
     """Ensure the futu stub is clean before and after every test."""
+    monkeypatch.setitem(sys.modules, "futu", _futu_stub)
     _futu_stub.OpenQuoteContext.reset_mock()
     _futu_stub.OpenQuoteContext.side_effect = None
     yield
@@ -342,3 +344,103 @@ class TestFetch:
 
         assert len(result["700.HK"]) == 1
         assert result["700.HK"].iloc[0]["close"] == 360.0
+
+
+    def test_repeated_page_key_fails_closed(self, loader, mock_ctx):
+        mock_ctx.request_history_kline.return_value = (0, _make_kline_df(), b"again")
+        with pytest.raises(NoAvailableSourceError, match="Repeated Futu"):
+            loader.fetch(["700.HK"], "2024-01-02", "2024-01-02", interval="1m")
+        assert mock_ctx.request_history_kline.call_count == 2
+        mock_ctx.close.assert_called_once()
+
+    @pytest.mark.parametrize("fault", [None, "nan", "duplicate", "gap", "fraction"])
+    def test_hk_close_labels_and_volume(self, loader, mock_ctx, fault):
+        times = pd.date_range("2024-01-02 09:30", "2024-01-02 12:00", freq="min").append(
+            pd.date_range("2024-01-02 13:01", "2024-01-02 16:00", freq="min")
+        )
+        data = pd.DataFrame(dict(time_key=times, open=10, high=11, low=9, close=10, volume=100.0))
+        data.loc[1, "volume"] = 0
+        if fault in {"nan", "fraction"}:
+            data.loc[3, "volume"] = float("nan") if fault == "nan" else 0.1
+        start = {"duplicate": 49, "gap": 51}.get(fault, 50)
+        mock_ctx.request_history_kline.side_effect = [(0, data.iloc[:50], b"page"), (0, data.iloc[start:], None)]
+
+        def fetch():
+            return loader.fetch(["700.HK"], "2024-01-02", "2024-01-02", interval="1m")
+
+        if fault:
+            with pytest.raises(ValueError, match="volume|Duplicate|grid mismatch"):
+                fetch()
+            return
+        frame = fetch()["700.HK"]
+        assert frame.attrs["adjustment"] == "raw"
+        assert all(call.kwargs["autype"] == _futu_stub.AuType.NONE
+                   for call in mock_ctx.request_history_kline.call_args_list)
+        assert len(frame) == 330 and frame.iloc[0].volume == 0
+        assert frame.attrs["coverage_verified"] and frame.attrs["excluded_auction_points"] == 1
+        assert frame.index[0].isoformat() == "2024-01-02T09:30:00+08:00"
+        assert frame.index[150].isoformat() == "2024-01-02T13:00:00+08:00"
+
+
+def _hk_half_day(auction_volume=100):
+    day = "2025-01-28"
+    times = pd.date_range(day + " 09:30", day + " 12:00", freq="min")
+    data = pd.DataFrame(dict(time_key=times, open=10, high=11, low=9, close=10, volume=100))
+    data.loc[0, "volume"] = auction_volume
+    return _close_labelled(_normalize_frame(data, hk_minutes=True), "futu", "0700.HK", day, day)
+
+
+def test_hk_volume_keeps_auction_and_signed_residual_out_of_capacity(tmp_path):
+    frame = _hk_half_day(auction_volume=4000)
+    daily = pd.DataFrame({"volume": [19001]}, index=pd.to_datetime(["2025-01-28"]))
+    before = frame.copy()
+    assert _reconcile_volume(frame, daily)["2025-01-28"] == dict(
+        continuous=15000, excluded=4000, daily=19001, residual=1,
+    )
+    pd.testing.assert_frame_equal(before, frame)
+    path = tmp_path / "bars.parquet"
+    _write_loader_cache_frame(path, frame, "raw")
+    assert _read_loader_cache_frame(path, "adjusted") is None
+    cached = _read_loader_cache_frame(path, "raw")
+    assert _reconcile_volume(cached, daily - 2)["2025-01-28"]["residual"] == -1
+    with pytest.raises(ValueError, match="sessions differ"):
+        _reconcile_volume(frame, daily.iloc[:0])
+    with pytest.raises(ValueError, match="Duplicate"):
+        _reconcile_volume(frame, pd.concat([daily, daily]))
+
+
+def test_reconcile_revalidates_minute_grid_and_explicit_share_basis():
+    from fractions import Fraction
+
+    day = "2025-01-28"
+    frame = _hk_half_day()
+    daily = pd.DataFrame({"volume": [5100]}, index=pd.to_datetime([day]))
+    before = frame.copy()
+    assert _reconcile_volume(frame, daily, daily_to_minute_ratio={day: 3})[day]["residual"] == 200
+    pd.testing.assert_frame_equal(frame, before)
+    assert daily.iloc[0, 0] == 5100
+    for bad in ({}, {day: 0}, {day: True}, {day: Fraction(1, 7)}):
+        with pytest.raises(ValueError):
+            _reconcile_volume(frame, daily, daily_to_minute_ratio=bad)
+    with pytest.raises(ValueError, match="grid mismatch"):
+        _reconcile_volume(frame.iloc[1:], daily)
+
+
+@pytest.mark.parametrize("dtype,large", [("int64", 2**62), ("uint64", 2**63), ("float64", 2**53)])
+def test_hk_share_sums_do_not_wrap_or_round(dtype, large):
+    volume = pd.Series([large, large, 1], index=pd.date_range("2025-01-28", periods=3, freq="min"), dtype=dtype)
+    assert _daily_shares(volume) == {"2025-01-28": 2 * large + 1}
+
+
+def test_hk_cached_auction_metadata_rejects_missing_and_duplicate_days(tmp_path):
+    day = "2025-01-28"
+    frame = _hk_half_day()
+    daily = pd.DataFrame({"volume": [15100]}, index=pd.to_datetime([day]))
+    path = tmp_path / "bars.parquet"
+    _write_loader_cache_frame(path, frame, "raw")
+    cached = _read_loader_cache_frame(path, "raw")
+    assert _reconcile_volume(cached, daily)[day]["residual"] == 0
+    for payload in ("{}", '{"2025-01-28":100,"2025-01-28":0}'):
+        cached.attrs["hk_excluded_volume"] = payload
+        with pytest.raises(ValueError, match="auction"):
+            _reconcile_volume(cached, daily)

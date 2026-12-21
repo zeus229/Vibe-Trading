@@ -28,53 +28,31 @@ from backtest.runner import _create_market_engine
 
 class TestLocalSourceEngineRouting:
     def test_local_us_equity_routes_to_global_equity_engine(self) -> None:
-        engine = _create_market_engine("local", {"initial_cash": 100_000}, ["AAPL.US"])
+        engine = _create_market_engine({"source": "local", "initial_cash": 100_000}, ["AAPL.US"])
         assert isinstance(engine, GlobalEquityEngine)
 
     def test_local_hk_equity_routes_to_global_equity_engine(self) -> None:
-        engine = _create_market_engine("local", {"initial_cash": 100_000}, ["00700.HK"])
+        engine = _create_market_engine({"source": "local", "initial_cash": 100_000}, ["00700.HK"])
         assert isinstance(engine, GlobalEquityEngine)
 
     def test_local_canadian_equity_routes_to_canadian_global_rules(self) -> None:
-        engine = _create_market_engine("local", {"initial_cash": 100_000}, ["TD.TO"])
+        engine = _create_market_engine({"source": "local", "initial_cash": 100_000}, ["TD.TO"])
         assert isinstance(engine, GlobalEquityEngine)
         assert engine.market == "ca"
 
     def test_local_crypto_still_routes_to_crypto_engine(self) -> None:
-        engine = _create_market_engine("local", {"initial_cash": 100_000}, ["BTC-USDT"])
+        engine = _create_market_engine({"source": "local", "initial_cash": 100_000}, ["BTC-USDT"])
         assert isinstance(engine, CryptoEngine)
 
     def test_local_a_share_routes_to_china_a_engine(self) -> None:
-        engine = _create_market_engine("local", {"initial_cash": 100_000}, ["000001.SZ"])
+        engine = _create_market_engine({"source": "local", "initial_cash": 100_000}, ["000001.SZ"])
         assert isinstance(engine, ChinaAEngine)
 
-    # Sources with no Wave-1 branch in ``_create_market_engine``. Each is a
-    # registered A-share source that a caller can name explicitly -- the
-    # data-routing skill lists baostock/tencent/mootdx/eastmoney as A-share
-    # sources, and ``skills/mootdx/SKILL.md`` documents
-    # ``run(strategy=..., source="mootdx")``. Naming any of them used to route
-    # A-shares to CryptoEngine: no stamp tax, no T+1, no price limits, no
-    # 100-share lots, and an 8-hourly perpetual funding fee charged against
-    # the position. ``"auto"`` is branchless here too -- the runner resolves it
-    # through ``_detect_primary_source`` before calling, but this function must
-    # not depend on that.
     @pytest.mark.parametrize(
-        "source",
-        ["local", "tencent", "eastmoney", "baostock", "mootdx", "sina", "stooq",
-         "yahoo", "auto"],
+        "source", ["local", "tencent", "eastmoney", "baostock", "sina", "yahoo", "auto", "tushare", "akshare"],
     )
-    def test_branchless_sources_route_a_share_to_china_a_engine(
-        self, source: str,
-    ) -> None:
-        engine = _create_market_engine(source, {"initial_cash": 100_000}, ["600519.SH"])
-        assert isinstance(engine, ChinaAEngine)
-
-    @pytest.mark.parametrize("source", ["tushare", "akshare"])
-    def test_branching_sources_keep_routing_a_share_to_china_a_engine(
-        self, source: str,
-    ) -> None:
-        """The sources that already worked must keep working."""
-        engine = _create_market_engine(source, {"initial_cash": 100_000}, ["600519.SH"])
+    def test_a_share_rules_are_independent_of_loader(self, source: str) -> None:
+        engine = _create_market_engine({"source": source, "initial_cash": 100_000}, ["600519.SH"])
         assert isinstance(engine, ChinaAEngine)
 
 
@@ -305,3 +283,26 @@ class TestNoNetworkFallbackIsPerSymbolToo:
 
         assert reached == ["MSFT.US"]
         assert sorted(result.data_map) == ["AAPL.US", "MSFT.US"]
+
+
+def test_explicit_local_cannot_fall_through_to_tushare(monkeypatch):
+    from backtest import runner
+    from backtest.loaders import registry
+
+    registry._ensure_registered()
+    monkeypatch.setattr(registry.LOADER_REGISTRY["local"], "is_available", lambda self: False)
+    monkeypatch.setitem(registry.LOADER_REGISTRY, "tushare", lambda: pytest.fail("unexpected network loader"))
+    with pytest.raises(runner.NoAvailableSourceError, match="local"):
+        runner._fetch_source_data_map({"source": "local", "codes": ["local:AAPL.US"]})
+
+
+def test_auto_cannot_reopen_a_failed_market_chain(monkeypatch):
+    from backtest import runner
+
+    def unavailable(market):
+        raise runner.NoAvailableSourceError("chain exhausted")
+
+    monkeypatch.setattr(runner, "resolve_loader", unavailable)
+    monkeypatch.setattr(runner, "_get_loader", lambda name: pytest.fail("unexpected fallback"))
+    with pytest.raises(runner.NoAvailableSourceError, match="chain exhausted"):
+        runner._fetch_source_data_map({"source": "auto", "codes": ["AAPL.US"]})

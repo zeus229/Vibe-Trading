@@ -72,18 +72,6 @@ def test_detect_source(code: str, expected: str) -> None:
     assert detect_source(code) == expected
 
 
-def test_yahoo_loader_accepts_futures_and_forex_suffixes() -> None:
-    """The yahoo direct loader must accept =F/=X, not just equity suffixes (#718)."""
-    from backtest.loaders.yahoo_loader import _is_supported
-
-    assert _is_supported("GC=F") is True
-    assert _is_supported("EURUSD=X") is True
-    assert _is_supported("AAPL.US") is True  # unchanged
-    assert _is_supported("TD.TO") is True
-    assert _is_supported("PNG.V") is True
-    assert _is_supported("600519.SH") is True  # CNY-checked mainland fallback
-
-
 def test_yahoo_loader_accepts_index_symbols() -> None:
     """^SPX-style index symbols must be served verbatim like =F/=X."""
     from backtest.loaders.yahoo_loader import _is_supported
@@ -125,10 +113,10 @@ def test_abbreviated_fx_pair_x_classes_as_forex() -> None:
 def test_index_backtest_routes_to_global_equity_not_china_or_crypto() -> None:
     """^SPX must never reach ChinaAEngine/CryptoEngine through the runner."""
     from backtest.engines.global_equity import GlobalEquityEngine
-    from backtest.runner import _MARKET_TO_SOURCE, _create_market_engine, _detect_source
+    from backtest.runner import _create_market_engine, _detect_source
 
     assert _detect_source("^SPX") == "yahoo"
-    engine = _create_market_engine("yahoo", {}, ["^SPX"])
+    engine = _create_market_engine({"source": "yahoo"}, ["^SPX"])
     assert isinstance(engine, GlobalEquityEngine)
 
 
@@ -367,7 +355,7 @@ def test_fetch_auto_hk_walks_hk_chain_not_us_chain() -> None:
 
     A source-name-only chain lookup would match HK's yahoo membership against
     the us_equity chain first, where the attempt budget exhausts on the
-    US-only stooq/sina loaders and never reaches eastmoney/akshare.
+    US-only sina loader and never reaches eastmoney/akshare.
     """
     from backtest.loaders.base import NoAvailableSourceError
 
@@ -387,7 +375,7 @@ def test_fetch_auto_hk_walks_hk_chain_not_us_chain() -> None:
         loader_resolver=resolver,
     )
     assert attempts[:2] == ["tencent", "eastmoney"]
-    assert "stooq" not in attempts and "sina" not in attempts
+    assert "sina" not in attempts
     assert "_unresolved" not in out
     assert "00700.HK" in out
 

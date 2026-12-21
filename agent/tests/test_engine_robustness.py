@@ -162,14 +162,15 @@ class TestSymbolIsolation:
             def generate(self, data_map):
                 frame = data_map["000001.SZ"]
                 assert "income_total_revenue" in frame.columns
-                assert frame["income_total_revenue"].iloc[-1] == 120.0
+                expected = pd.Series([None, 80.0, 120.0], index=dates, name="income_total_revenue")
+                pd.testing.assert_series_equal(frame["income_total_revenue"], expected.iloc[:len(frame)])
                 return {"000001.SZ": pd.Series(0.0, index=frame.index)}
 
         def fake_enrich(
             data_map, provider, fields_by_table, *, as_of, periods=None, subdaily="reject"
         ):
             assert fields_by_table == {"income": ["total_revenue"]}
-            assert as_of == "2024-04-30"
+            assert as_of == "2024-04-03"
             # #1387: the engine forwards the sub-daily PIT policy, and the
             # default must stay the fail-closed one.
             assert subdaily == "reject"
@@ -185,7 +186,7 @@ class TestSymbolIsolation:
             {
                 "codes": ["000001.SZ"],
                 "start_date": "2024-04-01",
-                "end_date": "2024-04-30",
+                "end_date": "2024-04-03",
                 "source": "tushare",
                 "fundamental_fields": {"income": ["total_revenue"]},
                 "initial_cash": 1_000_000,
@@ -241,7 +242,7 @@ class TestSymbolIsolation:
         config = {
             "codes": ["000001.SZ"],
             "start_date": "2024-04-01",
-            "end_date": "2024-04-30",
+            "end_date": "2024-04-03",
             "source": "tushare",
             "benchmark": "000300.SH",
             "initial_cash": 1_000_000,
@@ -453,18 +454,14 @@ class TestBacktestConfigSchema:
         )
         assert explicit.initial_cash == 50_000
 
-    def test_mootdx_and_futu_sources_accepted(self) -> None:
-        """mootdx and futu are registered loaders, so config validation must
-        accept them. Regression: ``_VALID_SOURCES`` drifted and rejected both
-        even though the agent-facing backtest tool already allowed them."""
-        for src in ("mootdx", "futu"):
-            c = BacktestConfigSchema(
-                codes=["000001.SZ"],
-                start_date="2025-01-01",
-                end_date="2025-06-01",
-                source=src,
-            )
-            assert c.source == src
+    def test_futu_source_accepted(self) -> None:
+        config = BacktestConfigSchema(
+            codes=["000001.SZ"],
+            start_date="2025-01-01",
+            end_date="2025-06-01",
+            source="futu",
+        )
+        assert config.source == "futu"
 
     def test_valid_sources_covers_all_registered_loaders(self) -> None:
         """Every registered loader name must be an accepted config source, so a
@@ -669,7 +666,7 @@ class TestValidationArtifactDir:
                 {
                     "codes": ["000001.SZ"],
                     "start_date": "2024-04-01",
-                    "end_date": "2024-04-30",
+                    "end_date": "2024-04-03",
                     "source": "tushare",
                     "initial_cash": 1_000_000,
                     "validation": {"bootstrap": {"n_bootstrap": 20, "seed": 1}},

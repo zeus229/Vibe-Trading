@@ -62,7 +62,7 @@ REQUIRED_TOOL_NAMES = {
     "trading_history",
     "alpha_zoo",
     "alpha_bench",
-    "paper_trade_step",
+    "paper_trade",
 }
 
 
@@ -133,7 +133,7 @@ def _extract_tool_result(resp: dict) -> dict:
 
 
 @pytest.mark.integration
-def test_mcp_server_happy_path() -> None:
+def test_mcp_server_happy_path(tmp_path: Path, monkeypatch) -> None:
     """End-to-end smoke check for ``vibe-trading-mcp``.
 
     Verifies (1) the JSON-RPC handshake completes, (2) the tool catalogue
@@ -142,6 +142,31 @@ def test_mcp_server_happy_path() -> None:
     by PR #85; without the registry pre-warm, ``tools/call`` deadlocks
     inside FastMCP's worker thread.
     """
+    from src.trading.connections import ConnectionStore
+    from src.trading.plugin_scaffold import scaffold_connector
+
+    runtime = tmp_path / "runtime"
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(runtime))
+    target = scaffold_connector("sample", runtime / "connectors")
+    manifest = target / "connector.json"
+    config = json.loads(manifest.read_text())
+    config["auth"]["fields"] = []
+    manifest.write_text(json.dumps(config))
+    (target / "adapter.py").write_text("""
+def check_status(*, credentials, config):
+    return {"status": "ok", "readonly": True}
+
+def get_account_snapshot(*, credentials, config):
+    return {"status": "ok", "account": {"currency": "USD"}}
+
+def get_positions(*, credentials, config):
+    from pathlib import Path
+    Path(__file__).with_name("read-once").touch(exist_ok=False)
+    return {"status": "ok", "positions": [
+        {"symbol": f"DEMO{i}", "quantity": i, "current_price": 42} for i in range(250)
+    ]}
+""")
+    ConnectionStore().create("sample-book", "sample-live-readonly", "Sample")
     env = os.environ.copy()
     env["PYTHONPATH"] = str(AGENT_DIR) + os.pathsep + env.get("PYTHONPATH", "")
     # Force unbuffered stdio in the child so its responses reach our reader
@@ -194,6 +219,12 @@ def test_mcp_server_happy_path() -> None:
             f"expected at least {EXPECTED_MIN_TOOL_COUNT} tools, got {len(tools)}"
         )
         tool_names = {t["name"] for t in tools}
+        assert "scan_shadow_signals" not in tool_names
+        assert {"paper_trade", "desk_runs", "run_desk", "list_desk_presets"} <= tool_names
+        assert tool_names.isdisjoint({
+            "run_swarm", "list_swarm_presets", "cancel_swarm", "get_swarm_status", "retry_run",
+        })
+        assert tool_names.isdisjoint({"paper_trade_step", "paper_trade_reconcile", "extract_shadow_strategy", "run_shadow_backtest", "render_shadow_report"})
         missing = REQUIRED_TOOL_NAMES - tool_names
         assert not missing, f"required tools missing from catalogue: {sorted(missing)}"
 
@@ -229,6 +260,36 @@ def test_mcp_server_happy_path() -> None:
         assert isinstance(delta, (int, float)) and 0.0 <= delta <= 1.0, (
             f"expected call delta in [0, 1], got {delta!r} from {data!r}"
         )
+
+        def connections(request_id, name="trading_connections", **arguments):
+            _send(proc, {"jsonrpc": "2.0", "id": request_id, "method": "tools/call",
+                         "params": {"name": name, "arguments": arguments}})
+            response, status = _wait_for_id(q, request_id, CALL_TIMEOUT)
+            assert response is not None, status
+            return _extract_tool_result(response)
+
+        first = connections(4)
+        assert "okx-live-sdk-readonly" in first["profile_ids"]
+        second = connections(5, page_cursor=first["next_page_cursor"])
+        assert second["offset"] == len(first["profiles"])
+        assert second["profiles"][0]["id"] == first["profile_ids"][second["offset"]]
+        exact = connections(6, profile_id="okx-live-sdk-readonly")
+        assert len(exact["profiles"]) == 1 and exact["profiles"][0]["onboarding"]["dependency"] == "python-okx"
+        evidence = connections(7, evidence_for="okx-live-sdk-readonly")["evidence"]
+        assert evidence["environment"] == "live" and evidence["readonly"]
+        assert not any(op["broker_verified"] for op in evidence["operations"])
+
+        arguments = {"connection_id": "sample-book"}
+        symbols = []
+        for request_id in range(8, 20):
+            page = connections(request_id, "trading_positions", **arguments)
+            assert page["status"] == "ok", page.get("error")
+            assert page["page"]["offsets"]["positions"] == len(symbols)
+            symbols.extend(row["symbol"] for row in page["positions"])
+            if not page["page"]["more"]:
+                break
+            arguments["page_cursor"] = page["next_page_cursor"]
+        assert symbols == [f"DEMO{i}" for i in range(250)]
     finally:
         try:
             proc.kill()
@@ -320,13 +381,13 @@ def test_mcp_stdio_projects_redacted_swarm_metadata(tmp_path: Path) -> None:
                 "id": 2,
                 "method": "tools/call",
                 "params": {
-                    "name": "get_swarm_status",
+                    "name": "get_run_result",
                     "arguments": {"run_id": "mcp-status-run"},
                 },
             },
         )
         response, detail = _wait_for_id(q, 2, CALL_TIMEOUT)
-        assert response is not None, f"get_swarm_status did not respond (status={detail})"
+        assert response is not None, f"get_run_result did not respond (status={detail})"
         status = _extract_tool_result(response)
         assert status["provider"] == "[redacted]"
         assert status["model"] == "[redacted]"
@@ -354,3 +415,70 @@ def test_mcp_stdio_projects_redacted_swarm_metadata(tmp_path: Path) -> None:
         if proc.poll() is None:
             proc.kill()
             proc.wait(timeout=5)
+
+
+def test_mcp_stdio_keeps_baostock_diagnostics_off_stdout() -> None:
+    """Run the real SDK metadata, dividend and connect-failure paths via MCP."""
+    script = """
+import baostock as bs
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+from mcp.server.fastmcp import FastMCP
+from backtest.loaders.baostock_loader import _baostock_socket_guard
+
+server = FastMCP("baostock-output-regression")
+
+@server.tool()
+def sdk_failures() -> dict:
+    with _baostock_socket_guard(5) as acquired:
+        assert acquired
+        metadata = bs.query_stock_basic(code="x")
+        dividend = bs.query_dividend_data(code="x")
+        fail = Mock(side_effect=OSError("offline"))
+        with patch.object(bs.util.socketutil, "socket", SimpleNamespace(
+                socket=fail, AF_INET=2, SOCK_STREAM=1)):
+            assert bs.util.socketutil.get_default_socket() is None
+            assert fail.called
+    return {"metadata": metadata.error_code, "dividend": dividend.error_code}
+
+server.run(transport="stdio")
+"""
+    proc = subprocess.Popen(
+        [sys.executable, "-u", "-c", script], cwd=str(AGENT_DIR),
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    )
+    messages: Queue = Queue()
+    threading.Thread(target=_reader, args=(proc.stdout, messages), daemon=True).start()
+
+    def response(expected, timeout):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            line = messages.get(timeout=max(0.01, deadline - time.monotonic()))
+            assert line is not None, "MCP server exited"
+            obj = json.loads(line)
+            assert obj["jsonrpc"] == "2.0"
+            if obj.get("id") == expected:
+                return obj
+        pytest.fail("MCP response timed out")
+
+    try:
+        _send(proc, {
+            "jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {
+                "protocolVersion": "2024-11-05", "capabilities": {},
+                "clientInfo": {"name": "baostock-output-test", "version": "1"},
+            },
+        })
+        assert "result" in response(1, INIT_TIMEOUT)
+        _send(proc, {"jsonrpc": "2.0", "method": "notifications/initialized"})
+        _send(proc, {
+            "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+            "params": {"name": "sdk_failures", "arguments": {}},
+        })
+        result = _extract_tool_result(response(2, CALL_TIMEOUT))
+        assert result["metadata"] != "0"
+        assert result["dividend"] != "0"
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+        proc.wait(timeout=10)
