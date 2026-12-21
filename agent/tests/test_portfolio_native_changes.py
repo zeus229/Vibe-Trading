@@ -63,6 +63,9 @@ def test_native_change_splits_price_size_and_cash_in_its_own_currency(tmp_path, 
     assert rows["account_2", "AAA"]["price"] == 100.0 and rows["account_2", "AAA"]["inventory"] == -400.0
     assert rows["account_1", "AAA"]["canonical_id"] == "ISIN:XX0000000001"
     assert ("account_1", "BND") not in rows
+    # Unchanged units attribute nothing to position size.
+    assert explain_native_changes(before, before | {"snapshot_id": "same", "created_at": "2999-01-01T00:00:00+00:00"},
+                                  currency=currency)["inventory"] == 0
     assert report["opposing_instruments"] == 1 and all(row.get("opposing_change") for row in rows.values())
     accounts = {row["account"]: row for row in report["accounts"]}
     assert accounts["account_1"]["cash"] == -500.0 and accounts["account_2"]["cash"] == 500.0

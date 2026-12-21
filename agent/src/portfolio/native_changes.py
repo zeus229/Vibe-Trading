@@ -131,7 +131,8 @@ def explain_native_changes(before: dict[str, Any], after: dict[str, Any], *, cur
         q0, v0, symbol0 = start.get(key, (_ZERO, _ZERO, ""))
         q1, v1, symbol1 = end.get(key, (_ZERO, _ZERO, ""))
         common = min(abs(q0), abs(q1)).copy_sign(q0) if q0 * q1 > 0 else _ZERO
-        price = common * (_mark(q1, v1) - _mark(q0, v0))
+        # Unchanged units are all price; avoid division remainders in that case.
+        price = v1 - v0 if q0 == q1 else common * (_mark(q1, v1) - _mark(q0, v0))
         effects = {"price": price, "fx": _ZERO, "inventory": v1 - v0 - price}
         if v0 == v1 and q0 == q1:
             continue
