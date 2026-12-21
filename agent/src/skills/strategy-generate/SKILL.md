@@ -1,8 +1,18 @@
 ---
 name: strategy-generate
-description: Create, modify, and optimize quantitative trading strategies, then backtest and evaluate them.
+description: "Create, modify and optimize a trading strategy, then backtest and evaluate it. Use for any request to build or change a backtested strategy."
 category: strategy
+tools: [backtest, read_run_artifact, project, project_write]
 ---
+
+## Daily Alpha Zoo portfolios
+
+For a long-only daily basket in one US, mainland Chinese or HK equity market, call
+`backtest(alpha_strategy={"alpha_ids":["alpha101_012","alpha101_101"],"codes":["AAPL.US","MSFT.US","GOOG.US"],"start_date":"2023-01-03","end_date":"2025-12-31","top_n":1,"rebalance":"weekly"})`.
+Use verified identifiers and a complete aligned OHLCV panel. Set explicit ETF symbols and HK board lots where applicable.
+Specify signed weights with method `explicit` or use `equal`, `ic` or `icir`. Include the chosen project idea_id when known.
+Keep the returned run_id and report_sha256 for Research Lab and Paper. Inspect execution.jsonl and account.csv.
+A factor screen or in-sample result alone cannot establish out-of-sample performance.
 
 ## Workflow
 
@@ -18,10 +28,10 @@ category: strategy
 
 ## Adapting a registered strategy
 
-1. Read `get_strategy_evidence(strategy_id="sdm:...")` for the parent's description and computed regime definitions. A stale, disabled, decayed or inadequately evidenced parent cannot be adapted.
-2. Call `adapt_strategy(strategy_id=..., name=..., universe=..., config=...)` with explicit codes and date window. Only name, universe and optional position sizing may change. Signal definition, entry and exit rules remain the parent's. Missing inputs require a question, never a fabricated metric or threshold.
+1. Read the parent with `project` action `get` and its `idea_...` id for its description and computed regime definitions. A stale, disabled, decayed or inadequately evidenced parent cannot be adapted.
+2. Call `project_write` action `adapt` with the parent's `id`, `name`, `universe` and a `config` with explicit source, codes and date window. Only name, universe and optional position sizing may change. Signal definition, entry and exit rules remain the parent's. Missing inputs require a question, never a fabricated metric or threshold.
 3. Use the returned assigned `run_dir` and seeded `config.json`. Generate the child's `code/signal_engine.py` from its description using the contract below; never copy a parent run's metrics. Preserve the bound codes, dates and `strategy_adaptation` metadata. Record model provenance through the normal write tool.
-4. Call `backtest(run_dir=...)`, inspect its artifacts, then `refresh_strategy_evidence(runs=[{"strategy_id": "sdm:<child>", "run_dir": "<assigned>"}], scope="strategies")`. This updates only successful named strategies and preserves the parent's evidence. Refresh refuses a different run or changed config/code/results against the run card.
+4. Call `backtest(run_dir=...)` (the seeded config records the child's first bench), inspect its artifacts, then `project_write` action `refresh_evidence` with `runs=[{"strategy_id": "<child idea id>", "run_dir": "<assigned>"}]` and `evidence_scope="strategies"`. This updates only successful named strategies and preserves the parent's evidence. Refresh refuses a different run or changed config/code/results against the run card.
 5. Read the child's evidence and report its actual quality, cost and decay warnings. A successful backtest is not adequate regime evidence or independent approval. An unchanged mathematical signal can legitimately generate identical code for another universe; hashes establish provenance, not semantic correctness of generated Python.
 
 ## Requirements Parsing
@@ -188,12 +198,15 @@ still adds its normal next-open delay, and the run card discloses the extra lag.
   - Rule of thumb: `"rebalance"` when the target weight itself carries the strategy (optimizers, risk budgets, continuous scaling); `"hold"` when entries and exits carry it and the weight in between is incidental.
 - `rebalance_mask`: optional execution schedule used only under `"rebalance"`. Use a pandas offset alias such as `"MS"`, `"W-FRI"`, or `"QS"`, or an explicit ISO-date list such as `["2026-01-02", "2026-02-02"]`. Each period/date selects the first aligned trading bar on or after it; ordinary bars HOLD even when the dense target is zero. An alias must not be finer than the aligned bar interval; `W-FRI` starts a Friday-anchored period and normally executes on the following Monday. Omit it to preserve every-bar execution. Do not combine it with `"hold"`.
 - `rebalance_tolerance`: drift band around the target, as a fraction of it, used only under `"rebalance"`. A resize executes once the held weight has moved further than this from its target; a **changed** target breaches any sane band on its own, so target changes always execute. Default `0.0` means no band, and then the resize test is decided by the slippage width alone — measured on a constant 20% target over 60 bars, `0.0` produced 60 fills, `0.02` produced 12, and `0.05` produced 5 while the weight never left 0.21. Use `rebalance_mask`, not tolerance, to express a strategy's execution cadence. `0.05` is a reasonable starting point, not a recommendation with evidence behind it — it is your modelling choice and the report records the value the run used.
-- `artifact_id`: optional. Set it only when the run benches an artifact registered with `sdm_register`; the backtest then records its metrics in that artifact's bench history. `bench_type` (`"initial"` / `"periodic"` / `"manual"`, default `"manual"`) states whether the run counts towards decay monitoring, which reads only `initial` and `periodic` runs. Omit both for exploratory runs.
+- `idea_id`: optional. Set it only when the run benches a strategy or factor idea of a research project; the backtest then records its metrics in that idea's bench history and links the run to it. `bench_type` (`"initial"` / `"periodic"` / `"manual"`, default `"manual"`) states whether the run counts towards decay monitoring, which reads only `initial` and `periodic` runs. Omit both for exploratory runs.
 - `initial_cash`: default 1,000,000
 - `commission`: market-specific, not a universal cost knob. For US stocks/ETFs,
   remove nonzero `commission`: the US engine refuses it because it is unused.
   Use `slippage_us` for per-side execution-price slippage (`0.0005` = 5 bps;
-  default `0.0005`). US broker commission is zero. Read the backtest result's
+  default `0.0005`). US fees default to zero. Set `commission_per_share`,
+  `commission_min` and sell-side `sec_fee_rate` on single-market US runs.
+  For Python cash runs, keep `cash_execution.slippage_bps` consistent with
+  `slippage_us` if both are supplied. Read the backtest result's
   `execution_costs` for the rates actually applied, including extra slippage.
   Cite metrics with the returned `metric_sources`; never copy a sample `rp/` path.
 - Crypto: `commission` sets both fee sides unless `maker_rate` / `taker_rate` explicitly override that side. Bare spot pairs such as `BTC-USDT` do not pay funding by default. `-PERP`, `-SWAP`, CCXT settled contract codes and strict perpetual mode retain funding; a nonzero explicit `funding_rate` also opts a bare pair into a perpetual proxy assumption. `crypto_funding_pnl` in metrics reports the signed funding actually applied, separately from trade P&L.

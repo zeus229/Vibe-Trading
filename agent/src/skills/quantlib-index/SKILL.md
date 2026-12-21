@@ -1,7 +1,8 @@
 ---
 name: quantlib-index
-description: Function index for the read-only quantlib_call tool. Load this skill before using quantlib_call so list and describe discovery rounds are unnecessary.
+description: "Function index for the quantlib_call tool. Load it before calling quantlib_call."
 category: tool
+tools: [quantlib_call]
 ---
 
 # quantlib_call function index
@@ -132,6 +133,13 @@ Use `quantlib_call(action="call", module="...", function="...", kwargs={...})` w
 - `fixed_slippage(price: 'float', direction: 'int', bps: 'float' = 5.0) -> 'float'` — Apply a constant basis-point slippage to a fill price.
 - `linear_impact(price: 'float', direction: 'int', volume_traded: 'float', adv: 'float', impact_coeff: 'float' = 0.1) -> 'float'` — Apply market impact proportional to the participation rate.
 - `sqrt_impact(price: 'float', direction: 'int', volume_traded: 'float', adv: 'float', volatility: 'float', eta: 'float' = 0.5) -> 'float'` — Apply square-root market impact, the best empirically supported form.
+
+## `indicators`
+Pass each series in time order as `{"__series__":{"values":[...]}}`. Use matching indexes. For the technical indicator tool and strategy examples, pass `flat_value=100.0` explicitly. Personal scoring uses 50 and the shadow scanner leaves flat RSI missing.
+- `compute_rsi(close, period=14, *, flat_value=nan)` — SMA-seeded Wilder RSI.
+- `compute_bollinger(close, window=20, num_std=2.0)` — Population standard deviation bands.
+- `compute_adx(high, low, close, period=14)` — Exponentially smoothed ADX and directional indexes.
+- `compute_obv(close, volume)` — Signed cumulative volume.
 
 ## `microstructure`
 - `amihud_illiquidity(returns: 'Sequence[float] | np.ndarray | pd.Series', dollar_volumes: 'Sequence[float] | np.ndarray | pd.Series') -> 'float'` — Calculate Amihud's (2002) illiquidity ratio: mean(|R_t| / DollarVolume_t).

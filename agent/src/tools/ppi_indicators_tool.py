@@ -51,6 +51,7 @@ def _recorded_result(content: str, session_dir: Path) -> dict[str, Any] | None:
 
 class CalculatePPIIndicatorsTool(BaseTool):
     name = "calculate_ppi_indicators"
+    catalog_summary = "Compute SMA, RSI and MACD from the PPI daily bars already read in this session."
     description = (
         "Calculate SMA20, SMA50, RSI14 and MACD on the exact daily OHLCV "
         "bars returned by Asistente Casa MCP consultar_mercado_ppi_instrumento "

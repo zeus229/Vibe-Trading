@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 
 import requests
 
+from src.tools.tool_errors import status_error
 from backtest.loaders.acquisition import source_deadline
 from src.kernel.progress import emit_progress
 from src.data_gateway.reads import document_read_budget, managed_reader, public_data_read
@@ -81,7 +82,7 @@ def read_url(url: str, no_cache: bool = False) -> str:
     target_url = url.strip()
     allowed, error = _url_allowed(target_url)
     if not allowed:
-        return json.dumps({"status": "error", "error": error}, ensure_ascii=False)
+        return status_error(error)
 
     timeout = _TIMEOUT
     try:
@@ -109,10 +110,7 @@ def read_url(url: str, no_cache: bool = False) -> str:
         emit_progress("parsing", message="extracting markdown")
         if resp.status_code != 200:
             logger.warning("read_url upstream HTTP %s: %s", resp.status_code, resp.text[:500])
-            return json.dumps({
-                "status": "error",
-                "error": f"remote reader returned HTTP {resp.status_code}: {resp.text[:500]}",
-            }, ensure_ascii=False)
+            return status_error(f"remote reader returned HTTP {resp.status_code}: {resp.text[:500]}")
 
         text = resp.text
         title = ""
@@ -137,20 +135,21 @@ def read_url(url: str, no_cache: bool = False) -> str:
         return json.dumps(result, ensure_ascii=False)
 
     except requests.Timeout:
-        return json.dumps({"status": "error", "error": f"Request timed out ({timeout:g}s)"}, ensure_ascii=False)
+        return status_error(f"Request timed out ({timeout:g}s)")
     except Exception as exc:
         logger.warning("read_url request failed: %s", exc)
-        return json.dumps(
-            {"status": "error", "error": f"remote reader request failed: {exc}"},
-            ensure_ascii=False,
-        )
+        return status_error(f"remote reader request failed: {exc}")
 
 
 class WebReaderTool(BaseTool):
     """Web reader tool."""
 
     name = "read_url"
+    background_safe = True
     description = "Fetch web page content: provide a URL and receive the page as Markdown text. Useful for reading docs, articles, API references, etc."
+    catalog_summary = (
+        "Fetch a web page by URL and return it as Markdown text; find URLs first with web_search."
+    )
     parameters = {
         "type": "object",
         "properties": {
@@ -181,5 +180,5 @@ class WebReaderTool(BaseTool):
         try:
             no_cache = boolean_argument(kwargs.get("no_cache", False), field="no_cache")
         except ValueError as exc:
-            return json.dumps({"status": "error", "error": str(exc)}, ensure_ascii=False)
+            return status_error(str(exc))
         return read_url(kwargs["url"], no_cache=no_cache)

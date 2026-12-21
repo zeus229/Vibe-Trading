@@ -156,6 +156,7 @@ class CurrentPortfolioOptimizerTool(BaseTool):
     """Suggest target weights for the current Asistente Casa invested sleeve."""
 
     name = "portfolio_optimize"
+    catalog_summary = "Suggest target weights and ARS deltas for the current Asistente Casa holdings; advisory only, never trades."
     description = (
         "Read-only portfolio optimization for the current Asistente Casa ARS portfolio. "
         "Uses canonical persisted daily history and Vibe's built-in optimizers to return "

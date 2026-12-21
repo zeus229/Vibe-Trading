@@ -8,13 +8,10 @@ from typing import Any
 
 import pandas as pd
 
+from src.tools.tool_errors import status_error
 from src.agent.tools import BaseTool, FileBoundTool
 from src.factors.factor_analysis_core import compute_ic_series, compute_group_equity
 from src.tools.path_utils import OUTSIDE_READABLE_ROOTS, OUTSIDE_WRITE_ROOTS, allowed_file_roots, allowed_write_roots, resolve_output_dir, resolve_safe_path
-
-# Backward-compatible aliases for any external imports of the private names.
-_compute_ic_series = compute_ic_series
-_compute_group_equity = compute_group_equity
 
 
 def run_factor_analysis(
@@ -38,23 +35,17 @@ def run_factor_analysis(
         factor_df = pd.read_csv(factor_csv, index_col=0, parse_dates=True)
         return_df = pd.read_csv(return_csv, index_col=0, parse_dates=True)
     except Exception as e:
-        return json.dumps({"status": "error", "error": f"Failed to read CSV: {e}"}, ensure_ascii=False)
+        return status_error(f"Failed to read CSV: {e}")
 
     if factor_df.empty or return_df.empty:
-        return json.dumps({"status": "error", "error": "Factor or return data is empty"}, ensure_ascii=False)
+        return status_error("Factor or return data is empty")
 
     if n_groups < 1:
-        return json.dumps(
-            {"status": "error", "error": f"n_groups must be >= 1, got {n_groups}"},
-            ensure_ascii=False,
-        )
+        return status_error(f"n_groups must be >= 1, got {n_groups}")
 
     ic_series = compute_ic_series(factor_df, return_df)
     if ic_series.empty:
-        return json.dumps(
-            {"status": "error", "error": "IC computation failed: insufficient shared dates/assets (need at least 5 per day)"},
-            ensure_ascii=False,
-        )
+        return status_error("IC computation failed: insufficient shared dates/assets (need at least 5 per day)")
 
     ic_series.to_csv(out_path / "ic_series.csv", header=["IC"])
 
@@ -79,10 +70,7 @@ def run_factor_analysis(
 
     equity_df = compute_group_equity(factor_df, return_df, n_groups)
     if equity_df.empty:
-        return json.dumps(
-            {"status": "error", "error": "Layered backtest failed: insufficient valid cross-section dates"},
-            ensure_ascii=False,
-        )
+        return status_error("Layered backtest failed: insufficient valid cross-section dates")
     equity_df.to_csv(out_path / "group_equity.csv")
 
     # Long-short spread: last group vs. first group
@@ -110,7 +98,8 @@ class FactorAnalysisTool(FileBoundTool, BaseTool):
     """Factor analysis tool: compute IC/IR and layered NAV."""
 
     name = "factor_analysis"
-    description = "Factor analysis: compute IC/IR/layered NAV. Input factor CSV and return CSV, output analysis report."
+    description = "Compute IC/IR and layered (quantile-group) NAV from a factor-values CSV and a returns CSV, and write the analysis report to output_dir."
+    catalog_summary = "Evaluate your own factor CSV against a returns CSV by IC/IR and quantile NAV; for bundled alphas use alpha_bench."
     parameters = {
         "type": "object",
         "properties": {

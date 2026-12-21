@@ -9,6 +9,8 @@ users can send a chart screenshot and ask about it.
 
 from __future__ import annotations
 
+
+from src.tools.tool_errors import tool_error as _error
 from src.product.tool_policy import ToolPolicy
 
 import base64
@@ -38,34 +40,23 @@ _DEFAULT_QUESTION = (
 _VISION_TIMEOUT_S = 120
 
 
-def _error(message: str) -> str:
-    """Build the failure envelope as a JSON string.
-
-    Args:
-        message: Human-readable error description.
-
-    Returns:
-        A ``{"ok": false, "error": ...}`` JSON string.
-    """
-    return json.dumps({"ok": False, "error": message}, ensure_ascii=False)
-
-
 class AnalyzeImageTool(BaseTool):
     """Answer questions about a local image using the multimodal LLM."""
 
     name = "analyze_image"
     description = (
-        "Look at a local image with the multimodal LLM and answer a question "
-        "about it. Use this for charts, candlestick/K-line screenshots, "
-        "account or app screenshots and photos - anything where reading the "
-        "picture matters. (read_document only OCRs text and fails on charts.) "
+        "Answer a question about a local image with the multimodal LLM. Use it "
+        "for charts, candlestick/K-line screenshots, account or app screenshots "
+        "and photos - anything where reading the picture matters "
+        "(read_document only OCRs text and fails on charts). "
         "Requires a vision-capable session model (e.g. gpt-4o / claude / "
         "gemini / qwen-vl); a text-only model may error or answer without "
         "seeing the image. "
         "Supported: jpg/png/gif/bmp/webp under the allowed file roots. "
         'Example: {"path": "~/.vibe-trading/uploads/weixin/abc.jpg", '
-        '"question": "解读这张K线图的走势"}.'
+        '"question": "Interpret the trend in this candlestick chart"}.'
     )
+    catalog_summary = "Answer a question about a local chart, screenshot or photo with a vision model; read_document only OCRs text."
     parameters = {
         "type": "object",
         "properties": {

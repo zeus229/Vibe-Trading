@@ -311,6 +311,7 @@ class AsistenteCasaPortfolioRiskXrayTool(BaseTool):
     """Analyze the user's canonical Asistente Casa investment portfolio."""
 
     name = "asistente_casa_portfolio_risk_xray"
+    catalog_summary = "Risk X-ray of the held ACCIONES and CEDEARS using canonical Asistente Casa history in ARS."
 
     description = (
         "PREFERRED for VaR, Expected Shortfall, diversification ratio and other "
@@ -1000,6 +1001,7 @@ class AsistenteCasaMarketHistoryCoverageTool(BaseTool):
     """
 
     name = "asistente_casa_market_history_coverage"
+    catalog_summary = "Check which holdings have enough persisted Asistente Casa history for a risk window."
 
     description = (
         "Report persisted historical DATA COVERAGE (not risk metrics) for the "

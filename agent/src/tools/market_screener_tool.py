@@ -17,26 +17,41 @@ market list can never blow up the LLM context.
 
 from __future__ import annotations
 
-import json
+
 import logging
 from typing import Any
 
 from backtest.loaders.eastmoney_client import get_json
+from src.tools.tool_errors import tool_error as _error
 from src.data_gateway.reads import public_data_read
 from src.agent.tools import BaseTool
+from src.utils.json_values import dump_market_result
+from src.utils.numeric import optional_float
 
 logger = logging.getLogger(__name__)
 
 # Eastmoney push2 full-market quote list endpoint.
 _CLIST_URL = "https://push2.eastmoney.com/api/qt/clist/get"
 
-# Per-market universe selectors (``fs``). A-share covers the SH/SZ main+ChiNext
-# boards plus the Beijing exchange; US covers NASDAQ/NYSE/AMEX; HK covers the
-# main-board and GEM equity markets.
+# Per-market universe selectors (``fs``), the same lists akshare's Eastmoney spot
+# functions use. A-share covers the SH/SZ main+ChiNext boards plus the Beijing
+# exchange; US covers NASDAQ/NYSE/AMEX; HK is akshare ``stock_hk_spot_em``'s
+# equity list. The HK list used to be ``m:116,m:113,m:114,m:115,m:128``: 113/114/115
+# are the Shanghai, Dalian and Zhengzhou futures exchanges, so "top HK stocks by
+# amount" came back as 沪金主连, 甲醇主连 and CBBCs.
 _MARKET_FS: dict[str, str] = {
     "a": "m:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23,m:0+t:81+s:2048",
     "us": "m:105,m:106,m:107",
-    "hk": "m:116,m:113,m:114,m:115,m:128",
+    "hk": "m:128 t:3,m:128 t:4,m:128 t:1,m:128 t:2",
+}
+
+# Eastmoney market ids (``f13``) a row of each universe may carry; HK equities are
+# quoted under 116 (akshare's HK history uses ``secid=116.<code>``). A row outside
+# its universe is dropped, so a wrong selector cannot pass futures off as stocks.
+_MARKET_IDS: dict[str, frozenset[int]] = {
+    "a": frozenset({0, 1}),
+    "us": frozenset({105, 106, 107}),
+    "hk": frozenset({116, 128}),
 }
 
 # Sort-key -> Eastmoney field id. f3 = change percent, f5 = traded volume (lots),
@@ -50,44 +65,11 @@ _SORT_FID: dict[str, str] = {
 
 # Column selectors requested from the endpoint, in no particular order; values
 # are read out by name from each row dict below.
-_FIELDS = "f2,f3,f4,f5,f6,f8,f12,f14"
+_FIELDS = "f2,f3,f4,f5,f6,f8,f12,f13,f14"
 
 # Defensive caps so a full-market response can never blow up the LLM context.
 _MAX_TOP_N = 100
 _DEFAULT_TOP_N = 30
-
-
-def _error(message: str) -> str:
-    """Build the failure envelope as a JSON string.
-
-    Args:
-        message: Human-readable error description.
-
-    Returns:
-        A ``{"ok": false, "error": ...}`` JSON string.
-    """
-    return json.dumps({"ok": False, "error": message}, ensure_ascii=False)
-
-
-def _num(value: Any) -> float | None:
-    """Coerce one Eastmoney numeric cell to ``float``.
-
-    Eastmoney sends ``"-"`` (or sometimes ``-`` as an int sentinel) for cells
-    with no value (e.g. a halted name's turnover rate). Those become ``None``
-    rather than a misleading zero.
-
-    Args:
-        value: Raw cell value from the row dict.
-
-    Returns:
-        The value as a float, or ``None`` when it is a sentinel / unparseable.
-    """
-    if value is None or value == "-":
-        return None
-    try:
-        return float(value)
-    except (ValueError, TypeError):
-        return None
 
 
 def _shape_row(raw: Any) -> dict[str, Any] | None:
@@ -109,12 +91,12 @@ def _shape_row(raw: Any) -> dict[str, Any] | None:
     return {
         "code": str(code),
         "name": str(raw.get("f14", "")),
-        "price": _num(raw.get("f2")),
-        "change_pct": _num(raw.get("f3")),
-        "change": _num(raw.get("f4")),
-        "volume": _num(raw.get("f5")),
-        "amount": _num(raw.get("f6")),
-        "turnover_rate": _num(raw.get("f8")),
+        "price": optional_float(raw.get("f2")),
+        "change_pct": optional_float(raw.get("f3")),
+        "change": optional_float(raw.get("f4")),
+        "volume": optional_float(raw.get("f5")),
+        "amount": optional_float(raw.get("f6")),
+        "turnover_rate": optional_float(raw.get("f8")),
     }
 
 
@@ -161,10 +143,16 @@ def _screen_market(market: str, *, sort_by: str, top_n: int) -> list[dict[str, A
         return []
 
     rows: list[dict[str, Any]] = []
+    dropped = 0
     for raw in diff:
+        if isinstance(raw, dict) and raw.get("f13") is not None and optional_float(raw.get("f13")) not in _MARKET_IDS[market]:
+            dropped += 1
+            continue
         shaped = _shape_row(raw)
         if shaped is not None:
             rows.append(shaped)
+    if dropped:
+        logger.warning("screen_market %s: dropped %d rows from other Eastmoney markets", market, dropped)
     return rows[:top_n]
 
 
@@ -180,6 +168,7 @@ class MarketScreenerTool(BaseTool):
         "Markets: A-share ('a'), US ('us'), Hong Kong ('hk'). "
         'Example: {"market": "a", "sort_by": "change_pct", "top_n": 20}.'
     )
+    catalog_summary = "Rank a whole market (A-share, US or HK) by change, volume or turnover to find today's top movers."
     parameters = {
         "type": "object",
         "properties": {
@@ -258,4 +247,4 @@ class MarketScreenerTool(BaseTool):
                 "rows": rows,
             },
         }
-        return json.dumps(envelope, ensure_ascii=False)
+        return dump_market_result(envelope)

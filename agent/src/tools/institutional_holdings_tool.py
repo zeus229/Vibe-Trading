@@ -99,6 +99,7 @@ Markets: United States only.
 
 from __future__ import annotations
 
+
 import io
 import json
 import logging
@@ -111,18 +112,19 @@ from datetime import date, timedelta
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from backtest.loaders._http import throttled_get
-from backtest.loaders.sec_edgar_client import get_submissions
 
 # The SEC User-Agent and the throttle floor are deliberately imported from the
 # shared client rather than restated: one contact string, one rate limit, one
 # place to change them. Both are stable module-level helpers.
-from backtest.loaders.sec_edgar_client import _min_interval, _pad_cik, _user_agent
-from src.data_gateway.reads import public_data_read
+from backtest.loaders.sec_edgar_client import _min_interval, _pad_cik, _user_agent, get_submissions
+from src.tools.tool_errors import tool_error as _error
 from src.agent.tools import BaseTool
-from src.tools._arguments import boolean_argument
 from src.config.accessor import get_env_config
 from src.config.limits import TOOL_RESULT_LIMIT
-from src.tools._result_paging import fit_records
+from src.data_gateway.reads import public_data_read
+from src.tools._arguments import boolean_argument
+from src.tools._result_paging import clamp_limit, fit_records
+from src.tools.report_cells import reported_float as _to_number
 
 logger = logging.getLogger(__name__)
 
@@ -214,13 +216,10 @@ _MIN_ROWS_FOR_UNIT_CHECK = 5
 _FILING_THRESHOLD_USD = 100_000_000.0
 
 _ENV_MAX_XML_MB = "VIBE_TRADING_SEC_13F_MAX_XML_MB"
-_ENV_BUDGET_S = "VIBE_TRADING_SEC_13F_BUDGET_S"
 _ENV_FTD_URL = "VIBE_TRADING_SEC_FTD_URL"
-_ENV_FTD_FILES = "VIBE_TRADING_SEC_FTD_FILES"
 
 _DEFAULT_MAX_XML_MB = 25.0
 _DEFAULT_BUDGET_S = 120.0
-_DEFAULT_FTD_FILES = 1
 _MAX_FTD_FILES = 6
 
 # Process-wide memoized ticker -> (cusip, description) map, built lazily and
@@ -1639,16 +1638,6 @@ def _fit_changes(changes: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return kept
 
 
-def _to_number(value: Any) -> Optional[float]:
-    """Coerce a text field to ``float``, or ``None`` when absent/non-numeric."""
-    if value is None or value == "":
-        return None
-    try:
-        return float(str(value).replace(",", ""))
-    except (TypeError, ValueError):
-        return None
-
-
 def _to_bool(value: Any) -> Optional[bool]:
     """Coerce a cover-page flag to ``bool``, or ``None`` when absent/unreadable.
 
@@ -1673,19 +1662,6 @@ def _at(seq: Any, idx: int) -> Optional[str]:
         return None
     value = seq[idx]
     return (str(value).strip() or None) if value is not None else None
-
-
-def _clamp(value: Any, default: int, maximum: int) -> int:
-    """Coerce a count into ``1..maximum``, falling back to ``default``."""
-    try:
-        return max(1, min(int(value), maximum))
-    except (TypeError, ValueError, OverflowError):
-        return default
-
-
-def _error(message: str, **extra: Any) -> str:
-    """Render a failure envelope as a JSON string."""
-    return json.dumps({"ok": False, "error": message, **extra}, ensure_ascii=False)
 
 
 def _envelope(mode: str, data: Dict[str, Any], records: List[Any], record_key: str, offset: int) -> str:
@@ -1720,25 +1696,25 @@ class InstitutionalHoldingsTool(BaseTool):
         "largest position first, optionally with quarter-over-quarter changes "
         "(new / increased / reduced / closed); mode='ticker_holders' returns "
         "which managers reported a given stock; mode='top_managers' ranks "
-        "managers by reported 13F portfolio value. Position values are "
-        "normalized to USD and each result states which unit the filing used. "
-        "Amendments are followed rather than ignored: a quarter is resolved "
-        "across every filing the manager made for it, where a 13F-HR/A of type "
-        "RESTATEMENT replaces the earlier table and one of type NEW HOLDINGS is "
-        "merged on top of it, and 'amendment_resolution' reports which filing "
-        "each answer stands on. "
+        "managers by reported 13F portfolio value. Values are normalized to USD "
+        "and each result states the unit the filing used. "
+        "Amendments are followed: a quarter is resolved across every filing the "
+        "manager made for it (a 13F-HR/A of type RESTATEMENT replaces the earlier "
+        "table, one of type NEW HOLDINGS is merged on top), and "
+        "'amendment_resolution' reports which filing each answer stands on. "
         "LIMITS: 13F covers only U.S.-listed long equity, options and "
-        "convertibles reported by managers over $100M — no shorts, no cash, no "
+        "convertibles reported by managers over $100M: no shorts, no cash, no "
         "non-U.S. listings, and the data is 45+ days stale by construction. "
         "ticker_holders needs a ticker->CUSIP match in the SEC fails-to-deliver "
         "file (broad but not universal); pass 'cusip' directly when a ticker "
         "cannot be resolved. top_managers ranks within a bounded scanned sample, "
         "not the full filer universe. A minority of amendments name no "
-        "amendmentType at all; those are NOT applied and the result is flagged "
+        "amendmentType; those are NOT applied and the result is flagged "
         "'incomplete_unspecified_amendment' rather than guessed. Example: "
         '{"mode": "manager_holdings", "manager": "Berkshire Hathaway", '
         '"quarter": "2026Q1", "include_changes": true}.'
     )
+    catalog_summary = "SEC 13F institutional holdings: a manager's portfolio, who holds a ticker, or top managers; US long equity, quarterly."
     parameters = {
         "type": "object",
         "properties": {
@@ -1756,24 +1732,23 @@ class InstitutionalHoldingsTool(BaseTool):
                 "type": "string",
                 "description": (
                     "Required for mode='manager_holdings'. A 13F filer name "
-                    "(e.g. 'Berkshire Hathaway', 'Bridgewater Associates') or a "
-                    "CIK (e.g. '0001067983'). Ambiguous names return the best "
-                    "match plus the other candidates."
+                    "(e.g. 'Berkshire Hathaway') or a CIK (e.g. '0001067983'). "
+                    "Ambiguous names return the best match plus the other candidates."
                 ),
             },
             "ticker": {
                 "type": "string",
                 "description": (
-                    "For mode='ticker_holders': the U.S. ticker to look up "
-                    "(e.g. 'AAPL'). Resolved to a CUSIP via SEC fails-to-deliver "
-                    "data; supply 'cusip' instead when the symbol is not covered."
+                    "mode='ticker_holders': U.S. ticker (e.g. 'AAPL'), resolved to a "
+                    "CUSIP via SEC fails-to-deliver data; supply 'cusip' instead "
+                    "when the symbol is not covered."
                 ),
             },
             "cusip": {
                 "type": "string",
                 "description": (
-                    "For mode='ticker_holders': the 9-character CUSIP to search "
-                    "for directly. Takes precedence over 'ticker'."
+                    "mode='ticker_holders': 9-character CUSIP to search "
+                    "directly; takes precedence over 'ticker'."
                 ),
             },
             "quarter": {
@@ -1787,28 +1762,26 @@ class InstitutionalHoldingsTool(BaseTool):
             "include_changes": {
                 "type": "boolean",
                 "description": (
-                    "For mode='manager_holdings': also diff this quarter against "
-                    "the manager's previous 13F, classifying every position as "
-                    "new / increased / reduced / closed. Costs one extra filing "
-                    "fetch."
+                    "mode='manager_holdings': also diff against the manager's "
+                    "previous 13F, classifying each position as "
+                    "new / increased / reduced / closed (one extra filing fetch)."
                 ),
                 "default": False,
             },
             "top_n": {
                 "type": "integer",
                 "description": (
-                    f"Maximum records to rank and return (1-{_MAX_TOP_N}). "
-                    f"Defaults to {_DEFAULT_TOP_N} for manager_holdings, "
-                    f"{_DEFAULT_HOLDER_SAMPLE} for ticker_holders and 20 for "
-                    "top_managers. For ticker_holders this is also the number of "
-                    "filings actually downloaded, so it is capped at "
-                    f"{_MAX_HOLDER_SAMPLE}."
+                    f"Max records to rank and return (1-{_MAX_TOP_N}). "
+                    f"Defaults: {_DEFAULT_TOP_N} manager_holdings, "
+                    f"{_DEFAULT_HOLDER_SAMPLE} ticker_holders, 20 "
+                    "top_managers. For ticker_holders it is also the number of "
+                    f"filings downloaded, so capped at {_MAX_HOLDER_SAMPLE}."
                 ),
             },
             "scan_limit": {
                 "type": "integer",
                 "description": (
-                    f"For mode='top_managers': how many filings to read before "
+                    f"mode='top_managers': filings to read before "
                     f"ranking (1-{_MAX_SCAN}, default {_DEFAULT_SCAN}). The "
                     "ranking is only valid within this scanned sample."
                 ),
@@ -1816,8 +1789,8 @@ class InstitutionalHoldingsTool(BaseTool):
             "offset": {
                 "type": "integer",
                 "description": (
-                    "Index of the first record to return. Records are returned "
-                    "whole and only as many as fit one result — read "
+                    "Index of the first record to return. Records come back "
+                    "whole and only as many as fit one result: read "
                     "paging.next_offset and call again to continue."
                 ),
             },
@@ -1911,7 +1884,7 @@ class InstitutionalHoldingsTool(BaseTool):
                 ],
             )
 
-        top_n = _clamp(kwargs.get("top_n", _DEFAULT_TOP_N), _DEFAULT_TOP_N, _MAX_TOP_N)
+        top_n = clamp_limit(kwargs.get("top_n", _DEFAULT_TOP_N), default=_DEFAULT_TOP_N, maximum=_MAX_TOP_N)
         positions = resolved["positions"]
         total_value = round(sum(p["value_usd"] for p in positions), 2)
 
@@ -2032,8 +2005,8 @@ class InstitutionalHoldingsTool(BaseTool):
             return _error("mode='ticker_holders' requires 'ticker' or 'cusip'")
 
         target = period_end or _latest_reportable_quarter()
-        sample_size = _clamp(
-            kwargs.get("top_n", _DEFAULT_HOLDER_SAMPLE), _DEFAULT_HOLDER_SAMPLE, _MAX_HOLDER_SAMPLE
+        sample_size = clamp_limit(
+            kwargs.get("top_n", _DEFAULT_HOLDER_SAMPLE), default=_DEFAULT_HOLDER_SAMPLE, maximum=_MAX_HOLDER_SAMPLE
         )
         budget = _Budget()
 
@@ -2160,8 +2133,8 @@ class InstitutionalHoldingsTool(BaseTool):
     def _top_managers(self, kwargs: Dict[str, Any], period_end: Optional[str], offset: int) -> str:
         """Rank 13F filers by reported portfolio value within a bounded sample."""
         target = period_end or _latest_reportable_quarter()
-        scan_limit = _clamp(kwargs.get("scan_limit", _DEFAULT_SCAN), _DEFAULT_SCAN, _MAX_SCAN)
-        top_n = _clamp(kwargs.get("top_n", 20), 20, _MAX_TOP_N)
+        scan_limit = clamp_limit(kwargs.get("scan_limit", _DEFAULT_SCAN), default=_DEFAULT_SCAN, maximum=_MAX_SCAN)
+        top_n = clamp_limit(kwargs.get("top_n", 20), default=20, maximum=_MAX_TOP_N)
 
         budget = _Budget()
         candidates: Dict[str, Dict[str, Any]] = {}

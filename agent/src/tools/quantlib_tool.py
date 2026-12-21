@@ -54,6 +54,7 @@ coercing every list into a Series would break the ones that do not.
 
 from __future__ import annotations
 
+
 import dataclasses
 import inspect
 import json
@@ -61,6 +62,7 @@ import math
 from enum import Enum
 from typing import Any
 
+from src.tools.tool_errors import tool_error
 from src.agent.tools import BaseTool, FileBoundTool
 
 __all__ = ["ALLOWED_MODULES", "QuantlibCallTool"]
@@ -77,6 +79,7 @@ ALLOWED_MODULES: dict[str, str] = {
     "var_backtest": "src.quantlib.var_backtest",
     "attribution": "src.quantlib.attribution",
     "impact": "src.quantlib.impact",
+    "indicators": "src.quantlib.indicators",
     "fundmath": "src.quantlib.fundmath",
     "performance": "src.quantlib.performance",
     "eventstudy": "src.quantlib.eventstudy",
@@ -284,9 +287,7 @@ class QuantlibCallTool(FileBoundTool, BaseTool):
 
     name = "quantlib_call"
     description = (
-        "For named rate comparisons, units.compare_rates returns higher/lower/equal and signed differences in explicit units. Use left_label/right_label and file references for saved values. "
-        "Load the `quantlib-index` skill for the complete function index, then run "
-        "a function from the tested finance-math library (src/quantlib): "
+        "Run a function from the tested finance-math library (src/quantlib): "
         "Black-Scholes and implied vol, bond math and curve fitting, Altman Z "
         "and Merton/KMV, stationarity/cointegration/GARCH/regime switching, "
         "VaR/CVaR/EVT and VaR backtesting (Kupiec/Christoffersen/Basel), "
@@ -297,12 +298,16 @@ class QuantlibCallTool(FileBoundTool, BaseTool):
         "multi-factor combination with walk-forward IC weights, "
         "deflated Sharpe and PBO, "
         "purged cross-validation, and the valuation engine (DCF / comps / "
-        "three-statement). Computes from supplied values or saved JSON/CSV observations; "
+        "three-statement). Load the `quantlib-index` skill for the complete function index. "
+        "Computes from supplied values or saved JSON/CSV observations; "
         "no network or shell. Use action='call' with the indexed module and function. "
         "Use action='describe' only when the loaded index lacks a signature. "
+        "For named rate comparisons, units.compare_rates returns higher/lower/equal and signed differences in explicit units; "
+        "use left_label/right_label and file references for saved values. "
         'Example: quantlib_call(action="call", module="risk", '
         'function="historical_var", kwargs={"returns": [0.01, -0.02], "confidence": 0.95}).'
     )
+    catalog_summary = "Run tested finance-math functions: options, bonds, VaR, attribution, event studies, factor models, fund returns, DCF."
     is_readonly = True
     repeatable = True
     parameters = {
@@ -497,7 +502,4 @@ class QuantlibCallTool(FileBoundTool, BaseTool):
         from src.product.result_artifacts import persist_calculation_result
         return persist_calculation_result(json.dumps(payload, ensure_ascii=False), run_dir, roots=self.roots)
 
-    @staticmethod
-    def _error(message: str, **extra: Any) -> str:
-        """Build a uniform failure envelope."""
-        return json.dumps({"ok": False, "error": message, **extra}, ensure_ascii=False)
+    _error = staticmethod(tool_error)

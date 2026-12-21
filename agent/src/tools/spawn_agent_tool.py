@@ -9,15 +9,15 @@ write or point a ``run_dir`` at, so the parent can read every file it wrote.
 What the child's registry leaves out is a fixed rule over the parent's tools
 (:func:`child_exclusion`), not a counter:
 
-* ``spawn_agent`` and ``run_swarm``, and the shell (``bash`` and the background
+* ``spawn_agent``, the Desk tools and the shell (``bash`` and the background
   task tools), which could start another agent. Depth is therefore 1 as far as
   the registry goes; a non-shell tool that starts an agent would have to be
   added to that rule.
 * Every tool that places, modifies or cancels an order or changes trading
   state, so a trade cannot be delegated around the parent's conversation with
   the user.
-* Every tool bound to the parent's session (research goal, autopilot,
-  scheduled research) and every tool that writes what later prompts are built
+* Every tool bound to the parent's session (research goal, scheduled
+  research) and every tool that writes what later prompts are built
   from (persistent memory, skills).
 * An MCP tool its server does not declare read-only, because nothing else says
   what it does.
@@ -118,7 +118,7 @@ def is_trading_state_tool(tool: BaseTool, *, include_unclassified_remote: bool =
         return True
     if type(candidate).__module__.startswith(_TRADING_MODULES):
         return True
-    if include_unclassified_remote and _is_undeclared_remote_tool(candidate):
+    if include_unclassified_remote and is_undeclared_remote_tool(candidate):
         return True
     return str(candidate.name).startswith(_broker_tool_prefixes())
 
@@ -135,11 +135,11 @@ def _parent_bound_classes() -> tuple[type[BaseTool], ...]:
     from src.tools.bash_tool import BashTool
     from src.tools.remember_tool import RememberTool
     from src.tools.skill_writer_tool import DeleteSkillTool, PatchSkillTool, SaveSkillTool, SkillFileTool
-    from src.tools.swarm_tool import SwarmTool
+    from src.tools.desk_tool import DeskTool
 
     return (
         SpawnAgentTool,
-        SwarmTool,
+        DeskTool,
         BashTool,
         BackgroundRunTool,
         CheckBackgroundTool,
@@ -153,8 +153,16 @@ def _parent_bound_classes() -> tuple[type[BaseTool], ...]:
     )
 
 
-def _is_undeclared_remote_tool(tool: BaseTool) -> bool:
-    """Whether an MCP tool is anything but declared read-only by its server."""
+def is_undeclared_remote_tool(tool: BaseTool) -> bool:
+    """Whether an MCP tool is declared read-only neither by its server nor by the operator.
+
+    Args:
+        tool: A registered tool.
+
+    Returns:
+        True for an external MCP tool without ``readOnlyHint=True`` that the
+        operator did not list in the server's ``readonly_tools``.
+    """
     if not _is_loaded_tool_type(tool, "src.tools.mcp", "MCPRemoteTool"):
         return False
     from src.live.classification import ToolClass, classify_tool
@@ -162,6 +170,8 @@ def _is_undeclared_remote_tool(tool: BaseTool) -> bool:
     spec = getattr(tool, "_spec", None)
     if spec is None:
         return True
+    if getattr(spec, "operator_readonly", False):
+        return False
     return classify_tool(spec.remote_name, spec.annotations) is not ToolClass.READ
 
 
@@ -177,7 +187,7 @@ def child_exclusion(tool: BaseTool) -> str | None:
     """
     if isinstance(tool, _parent_bound_classes()):
         return "parent_bound"
-    if _is_undeclared_remote_tool(tool):
+    if is_undeclared_remote_tool(tool):
         return "undeclared_remote"
     if is_trading_state_tool(tool):
         return "trading_state"
@@ -233,6 +243,7 @@ class _WorkspaceTool(BaseTool):
             pin_undeclared: Force workspace for tools without a run_dir schema.
             writes: Optional node workspace write recorder.
         """
+        workspace = workspace.resolve()
         if isinstance(tool, FileBoundTool):
             tool = copy(tool)
             tool.roots = replace(tool.roots, confined_writes=workspace)
@@ -247,6 +258,7 @@ class _WorkspaceTool(BaseTool):
         self.is_readonly = tool.is_readonly
         self.deterministic = tool.deterministic
         self.replay_after_compaction = tool.replay_after_compaction
+        self.invalidates_readonly_cache = tool.invalidates_readonly_cache
 
     def __getattr__(self, item: str) -> Any:
         if item in {"_tool", "_workspace"}:
@@ -336,8 +348,8 @@ def _error(error_code: str, error: str, **extra: Any) -> str:
 def _child_usage(run_dir: Path) -> dict[str, Any]:
     """Read the child's provider-reported token totals from its run artifact.
 
-    Shaped like ``run_swarm``'s ``token_usage``: those field names are the ones
-    tool-result redaction releases, where ``total_tokens`` would be blanked.
+    The usage field names pass tool-result redaction, which would strip
+    ``total_tokens``.
 
     Args:
         run_dir: The child's run directory.
@@ -417,19 +429,24 @@ class SpawnAgentTool(BaseTool):
     """Run one child agent on a self-contained task and return its final answer."""
 
     name = "spawn_agent"
+    background_safe = True
     description = (
         "Delegate one self-contained sub-task to a child agent and wait for its final answer. "
         "The child starts with an empty conversation: it is given ONLY the task text, not this "
         "conversation or your resolved symbols, so write every instruction, instrument name, "
         "date range and expected output into the task. It resolves instruments itself. It has "
-        "your tools except spawn_agent, run_swarm, the shell and background tools, every tool "
+        "your tools except spawn_agent, run_desk, desk_runs, the shell and background tools, every tool "
         "that places, modifies or cancels orders or changes trading state (so never delegate a "
-        "trade), the research-goal, autopilot, scheduled-research, memory and skill-writing "
+        "trade), the research-goal, scheduled-research, memory and skill-writing "
         "tools, and MCP tools not declared read-only. It can write files and set run_dir only "
         "inside relative_run_dir in your run directory; read its files there with read_file. "
         "A stop or timeout takes effect once the tool call it is running returns. Its tokens "
         "count toward the research goal's budget. Returns status, the child's final text, "
         "iterations and token usage."
+    )
+    catalog_summary = (
+        "Delegate one self-contained read-only sub-task to a child agent and wait for its answer; "
+        "Use run_desk for teams."
     )
     parameters = {
         "type": "object",
@@ -607,8 +624,10 @@ class SpawnAgentTool(BaseTool):
 
         progress("subagent_started", label or "sub-task")
         finished = threading.Event()
+        from src.product.tool_invocation import invocation_stop
+
         watcher = threading.Thread(
-            target=self._watch, args=(child, finished, timeout, stop_reason),
+            target=self._watch, args=(child, finished, timeout, stop_reason, invocation_stop.get()),
             name="spawn-agent-cancel", daemon=True,
         )
         watcher.start()
@@ -668,10 +687,14 @@ class SpawnAgentTool(BaseTool):
             background_manager=background,
         )
 
-    def _watch(self, child: Any, finished: threading.Event, timeout: float, stop_reason: dict[str, str]) -> None:
+    def _watch(self, child: Any, finished: threading.Event, timeout: float, stop_reason: dict[str, str], local_stop=None) -> None:
         """Cancel the child when the parent is cancelled or its time runs out."""
         deadline = time.monotonic() + timeout if timeout > 0 else None
         while not finished.is_set():
+            if local_stop is not None and local_stop.is_set():
+                stop_reason.setdefault("reason", "cancelled")
+                child.cancel()
+                return
             if self._cancel_event is not None:
                 if self._cancel_event.wait(_CANCEL_POLL_SECONDS):
                     stop_reason.setdefault("reason", "cancelled")

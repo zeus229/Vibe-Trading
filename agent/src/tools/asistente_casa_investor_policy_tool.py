@@ -18,6 +18,7 @@ class AsistenteCasaInvestorPolicyTool(BaseTool):
     """Return the active strategic allocation policy maintained by Asistente Casa."""
 
     name = "asistente_casa_investor_policy"
+    catalog_summary = "Read the owner's investment policy from Asistente Casa: objectives, limits and constraints."
     description = (
         "Read the user's active investor allocation policy from Asistente Casa, the "
         "canonical source of portfolio policy. Use this tool whenever the user asks "
