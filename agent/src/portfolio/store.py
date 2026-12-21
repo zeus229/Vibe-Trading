@@ -107,6 +107,42 @@ def _account_identity(row):
     return _connection_identity(row), row.get("observed_account_key")
 
 
+def _continues_series(newer, account):
+    """Join an owner-verified legacy row that records nothing contradicting the newer one.
+
+    The caller has already matched the original source fingerprint. Rows from
+    before account bindings lack some identity fields: only those may be absent.
+    Sources with a rotating login keep needing their own evidence.
+    """
+    if newer is None or requires_login_evidence(account):
+        return False
+    identity, login = newer
+    return login is None and _login_evidence(account) is None and all(
+        recorded is None or recorded == expected
+        for recorded, expected in zip(_connection_identity(account), identity)
+    )
+
+
+def native_series_values(payload):
+    """Project reconciled totals of sources valued in their own currency.
+
+    Args:
+        payload: Snapshot already accepted by the reconciliation checks.
+
+    Returns:
+        Text totals by currency and whether they share the snapshot with another
+        valuation unit, in which case no single amount is the portfolio total.
+        None when every source was converted.
+    """
+    native = (payload.get("totals") or {}).get("native_by_currency") or {}
+    if not native:
+        return None
+    converted = any(
+        a.get("status") == "ok" and a.get("total_usd") is not None for a in payload.get("accounts", [])
+    )
+    return {code: str(value) for code, value in native.items()}, len(native) + converted > 1
+
+
 def _login_evidence(account):
     """A summary can disprove continuity even when no usable valuation exists."""
     return account.get("observed_account_key") or account.get("summary_login_key")
@@ -764,6 +800,9 @@ class PortfolioStore:
 
         Returns:
             One row per snapshot with id, timestamp, completeness and totals.
+            Sources valued in their own currency appear in ``native_totals``
+            with null converted totals. ``mixed_valuation`` marks snapshots whose
+            units cannot be added. ``recovered`` marks owner-verified legacy rows.
         """
         row_limit = max(1, min(int(limit), 2000))
         # A partial refresh can still prove a login switch for a healthy source.
@@ -805,6 +844,7 @@ class PortfolioStore:
                     continue
                 if complete_only and not _derived_totals_are_complete(payload):
                     continue
+            recovered = False
             if sources is not None:
                 accounts = payload.get("accounts", [])
                 environments = {a.get("environment") for a in accounts}
@@ -817,6 +857,7 @@ class PortfolioStore:
                 ):
                     if allow_recovered is None or not allow_recovered(payload):
                         continue
+                    recovered = True
                 observed = {
                     account.get("source_id") or account.get("broker"): account.get("include_cash", True)
                     for account in accounts
@@ -832,7 +873,9 @@ class PortfolioStore:
                         break
                     latest_accounts = current
                     logins = {key: login for key, (_, login) in current.items() if login}
-                elif current != latest_accounts:
+                elif current != latest_accounts and not (recovered and all(
+                    _continues_series(latest_accounts.get(a.get("source_id")), a) for a in accounts
+                )):
                     break
             fx = payload.get("fx") or {}
             # Account totals themselves can contain FX conversions. Do not
@@ -869,13 +912,19 @@ class PortfolioStore:
                         converted[code] = str(usd * rate)
                 except (InvalidOperation, ValueError, TypeError):
                     continue  # Leave the gap in this currency's series.
+            # A zero USD subtotal beside native accounts is not the portfolio total.
+            native = native_series_values(payload)
+            if native:
+                cny, converted = None, {}
             history.append(
                 {
                     "id": row["id"],
                     "created_at": row["created_at"],
                     "complete": row["complete"],
-                    "total_usd": None if gap else row["total_usd"],
+                    "total_usd": None if gap or native else row["total_usd"],
                     "total_cny": cny,
+                    **({"native_totals": native[0], "mixed_valuation": native[1]} if native else {}),
+                    **({"recovered": True} if recovered else {}),
                     **({
                         "fx_stale": gap,
                         "fx_as_of": fx.get("as_of"),

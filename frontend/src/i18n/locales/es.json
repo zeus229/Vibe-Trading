@@ -3492,7 +3492,10 @@
       "hint": "Solo instantáneas completas; los cambios pueden incluir entradas y salidas de efectivo.",
       "fxGap": "Si el tipo de cambio está en caché o sin confirmar, se deja un hueco en el gráfico y se excluye ese saldo de la comparación.",
       "count": "{{count}} instantáneas completas",
-      "empty": "El histórico empieza tras la primera actualización completa"
+      "empty": "El histórico empieza tras la primera actualización completa",
+      "nativeHint": "Valores informados en {{currency}}, sin conversión. Los cambios incluyen ingresos y retiros: no es un rendimiento ni un TWR.",
+      "nativeOnly": "No hay histórico en {{currency}}. Estas instantáneas están valuadas en {{currencies}} y no guardan un tipo de cambio.",
+      "mixed": "Las instantáneas que mezclan monedas sin tipo de cambio no tienen un total único y quedan como huecos."
     },
     "credentials": {
       "title": "Conexiones y credenciales",

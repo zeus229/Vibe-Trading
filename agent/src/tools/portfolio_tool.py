@@ -241,7 +241,7 @@ class PortfolioSummaryTool(BaseTool):
             },
             "history_limit": {
                 "type": "integer", "minimum": 1, "maximum": 2000,
-                "description": "Request the latest 1–2000 complete portfolio snapshots separately, oldest first. Null totals are FX gaps. Value changes include flows and are not investment returns.",
+                "description": "Request the latest 1–2000 complete portfolio snapshots separately, oldest first. Null totals are FX gaps, or native_totals holds the unconverted value by currency. Value changes include flows and are not investment returns.",
             },
             "snapshot_id": {
                 "type": "string",

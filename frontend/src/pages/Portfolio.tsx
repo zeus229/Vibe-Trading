@@ -650,7 +650,7 @@ export function Portfolio() {
             </section>
 
             <RebalanceProposal key={snapshot.snapshot_id + displayCurrency} snapshot={snapshot} />
-            {nativeDisplay ? null : <HistoryChart history={history} currency={displayCurrency} />}
+            <HistoryChart history={history} currency={displayCurrency} />
 
             <section className="rounded-xl border bg-card p-5">
               <div className="mb-4 flex items-center gap-2"><KeyRound className="h-4 w-4 text-muted-foreground" /><h2 className="font-semibold">{t("portfolio.credentials.title")}</h2></div>
@@ -917,7 +917,19 @@ function AllocationPie({ title, data, centerLabel, onSelect, currency, fx, note,
   </div>;
 }
 
+/** Show the clock only when the whole series fits in two days, where dates would repeat. */
+function axisTime(at: number, rows: PortfolioHistoryPoint[]) {
+  const times = rows.map(row => Date.parse(row.created_at));
+  const short = Math.max(...times) - Math.min(...times) < 2 * 86_400_000;
+  return new Date(at).toLocaleString(uiLocale(), { month: "numeric", day: "numeric",
+    ...(short ? { hour: "2-digit", minute: "2-digit" } as const : {}) });
+}
+
 function historyValue(row: PortfolioHistoryPoint, currency: string) {
+  if (row.native_totals) {
+    const native = row.mixed_valuation ? null : row.native_totals[currency];
+    return native == null || !Number.isFinite(Number(native)) ? null : Number(native);
+  }
   if (row.fx_stale) return null;
   const value = currency === "USD" ? row.total_usd : currency === "CNY" ? row.total_cny
     : row.converted_totals?.[currency] ?? (currency === "HKD" ? row.total_hkd : currency === "EUR" ? row.total_eur : null);
@@ -928,6 +940,11 @@ function HistoryChart({ history, currency = "USD" }: { history: PortfolioHistory
   const ref = useRef<HTMLDivElement>(null);
   const { t, i18n: instance } = useTranslation();
   const dark = useThemeDark();
+  const native = history.some(row => row.native_totals);
+  const mixed = history.some(row => row.mixed_valuation);
+  const nativeCurrencies = [...new Set(history.flatMap(row => Object.keys(row.native_totals ?? {})))];
+  // Native snapshots hold no rate: another display currency has no series at all.
+  const unavailable = native && history.every(row => historyValue(row, currency) == null);
   useEffect(() => {
     if (!ref.current || ref.current.clientWidth === 0) return;
     const theme = getChartTheme();
@@ -949,19 +966,22 @@ function HistoryChart({ history, currency = "USD" }: { history: PortfolioHistory
           return `${dateTime(row.created_at)}<br/>${money(value, currency)}`;
         },
       },
-      xAxis: { type: "category", boundaryGap: false, data: rows.map((row) => new Date(row.created_at).toLocaleString(uiLocale(), { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })), axisLabel: { color: theme.textColor, hideOverlap: true }, axisLine: { lineStyle: { color: theme.gridColor } } },
+      // Snapshots are irregular: space them by elapsed time, not by position.
+      xAxis: { type: "time", axisLabel: { color: theme.textColor, hideOverlap: true, formatter: (at: number) => axisTime(at, rows) }, axisLine: { lineStyle: { color: theme.gridColor } } },
       yAxis: { type: "value", scale: true, axisLabel: { color: theme.textColor, formatter: (v: number) => compactMoney(v, currency) }, splitLine: { lineStyle: { color: theme.gridColor, opacity: 0.45 } } },
-      series: [{ type: "line", data: rows.map(row => historyValue(row, currency)), connectNulls: false, smooth: false, symbol: rows.length < 30 || rows.some(row => historyValue(row, currency) == null) ? "circle" : "none", lineStyle: { width: 2, color: "#4f6edb" }, itemStyle: { color: "#4f6edb" }, areaStyle: { color: "rgba(79,110,219,0.10)" } }],
+      series: [{ type: "line", data: rows.map(row => [Date.parse(row.created_at), historyValue(row, currency)]), connectNulls: false, smooth: false, symbol: rows.length < 30 || rows.some(row => historyValue(row, currency) == null) ? "circle" : "none", lineStyle: { width: 2, color: "#4f6edb" }, itemStyle: { color: "#4f6edb" }, areaStyle: { color: "rgba(79,110,219,0.10)" } }],
     });
     return () => mounted.dispose();
-  }, [history, dark, instance.language, currency]);
+  }, [history, dark, instance.language, currency, unavailable]);
   return <section className="rounded-xl border bg-card p-5">
     <div className="flex items-start justify-between gap-3">
-      <div><h2 className="font-semibold">{t("portfolio.history.title")}</h2><p className="mt-1 text-xs text-muted-foreground">{t("portfolio.history.hint")}</p></div>
+      <div><h2 className="font-semibold">{t("portfolio.history.title")}</h2><p className="mt-1 text-xs text-muted-foreground">{native && !unavailable ? t("portfolio.history.nativeHint", { currency }) : t("portfolio.history.hint")}</p></div>
       <span className="rounded-full bg-positive/10 px-2 py-1 text-xs text-positive">{t("portfolio.history.count", { count: history.length })}</span>
     </div>
     {history.some(row => row.fx_stale) && <p className="mt-2 text-xs text-muted-foreground">{t("portfolio.history.fxGap")}</p>}
-    {history.length ? <div ref={ref} className="mt-4 h-64 w-full" /> : <div className="flex h-44 items-center justify-center text-sm text-muted-foreground">{t("portfolio.history.empty")}</div>}
+    {mixed && <p className="mt-2 text-xs text-muted-foreground">{t("portfolio.history.mixed")}</p>}
+    {unavailable ? <div className="flex h-44 items-center justify-center text-center text-sm text-muted-foreground">{t("portfolio.history.nativeOnly", { currency, currencies: nativeCurrencies.join(", ") })}</div>
+      : history.length ? <div ref={ref} className="mt-4 h-64 w-full" /> : <div className="flex h-44 items-center justify-center text-sm text-muted-foreground">{t("portfolio.history.empty")}</div>}
   </section>;
 }
 

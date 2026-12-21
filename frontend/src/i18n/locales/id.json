@@ -3492,7 +3492,10 @@
       "hint": "Hanya snapshot lengkap; perubahan dapat mencakup arus kas.",
       "fxGap": "Kurs dari cache atau yang belum dikonfirmasi menimbulkan celah pada grafik. Saldo tersebut tidak disertakan dalam perbandingan.",
       "count": "{{count}} snapshot lengkap",
-      "empty": "Riwayat dimulai setelah refresh lengkap"
+      "empty": "Riwayat dimulai setelah refresh lengkap",
+      "nativeHint": "Nilai dilaporkan dalam {{currency}}, tanpa konversi. Perubahan mencakup setoran dan penarikan: bukan imbal hasil atau TWR.",
+      "nativeOnly": "Tidak ada riwayat dalam {{currency}}. Snapshot ini dinilai dalam {{currencies}} dan tidak menyimpan kurs.",
+      "mixed": "Snapshot yang mencampur mata uang tanpa kurs tidak memiliki total tunggal dan ditampilkan sebagai celah."
     },
     "credentials": {
       "title": "Koneksi dan kredensial",
