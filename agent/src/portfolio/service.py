@@ -1681,7 +1681,12 @@ class PortfolioService:
         )
         if start is None:
             return {"status": "unavailable", "reason": "missing_baseline"}
-        report = explain_changes(start, end, currency=currency)
+        from src.portfolio.native_changes import explain_native_changes, native_currency
+
+        if native_currency(end) is not None:
+            report = explain_native_changes(start, end, currency=currency)
+        else:
+            report = explain_changes(start, end, currency=currency)
         if report["status"] == "ok" and (notice := _longbridge_overlap(end["accounts"])):
             report["warnings"] = [notice["message"]]
         return report

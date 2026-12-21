@@ -18,6 +18,7 @@ from src.research_lab.provenance import evidence_json
 from src.portfolio.changes import account_balance, derived_balance_matches, native_receipt_matches, position_receipt_matches, reporting_rate
 from src.portfolio.compatibility import PORTFOLIO_VALUATION_VERSION, current_account_valuation, partial_valuation_basis
 from src.portfolio.cash import historical_cash
+from src.portfolio.native_changes import native_account_balance
 from src.portfolio.fx import DISPLAY_RATE_CURRENCIES, REFERENCE_SOURCE, reference_current
 from src.portfolio.imports import aware_time
 from src.portfolio.wire import wire_number
@@ -726,6 +727,7 @@ class PortfolioStore:
 
         allowed = {a["source_id"]: _account_identity(a) for a in snapshot["accounts"]
                    if a.get("source_id") and (a.get("binding_key") or a.get("source_kind") == "extraetf")}
+        units = {a.get("source_id"): a.get("native_currency") for a in snapshot["accounts"]}
         logins = {key: login for key, (_, login) in allowed.items() if login}
         result = {key: [] for key in allowed}
         if not allowed:
@@ -756,6 +758,12 @@ class PortfolioStore:
                         # only its date, never a balance from a different login.
                         if account.get("status") == "error" and _connection_identity(account) == allowed[key][0]:
                             result[key].append({"at": record["created_at"], "nav": None})
+                        continue
+                    if units.get(key) or account.get("native_currency"):
+                        # Native readings never mix with another unit, and need no FX.
+                        same = account.get("native_currency") == units.get(key) and current_account_valuation(account)
+                        nav = native_account_balance(payload, account) if same else None
+                        result[key].append({"at": record["created_at"], "nav": nav})
                         continue
                     valid = current_account_valuation(account) and (payload.get("fx") or {}).get("stale") is False
                     nav = account_balance(payload, account) if valid else None

@@ -30,6 +30,18 @@ unchanged.
 
 - **Upstreamable:** all of it; tests use ARS and CLP with made-up holdings.
 
+## Native-currency value change and account comparison (candidate, not deployed)
+
+`explain_changes` translates through USD rates, so native snapshots used to return `missing_fx`.
+`native_changes.explain_native_changes` builds the same report for two native snapshots in their own currency:
+price effect on units held at both ends (value per unit, so each source's quote convention holds), position size,
+settled plus pending cash and the unexplained remainder; `fx` is zero and `valuation_basis` is `native`. It applies the
+same scope, version and order checks and needs both receipts to reconcile. Any other currency is still `missing_fx`.
+`account_overview` and `account_history` show native accounts in their own currency once the receipt reconciles;
+history points from another unit stay gaps. Risk stays with Risk X-Ray, so native rows carry no risk block.
+
+- **Upstreamable:** all of it; tests use ARS and CLP.
+
 ## Native-currency history (2026-12-21)
 
 `PortfolioStore.history` projects `totals.native_by_currency` as `native_totals`, nulls the converted totals of

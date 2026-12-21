@@ -647,6 +647,26 @@ describe("Portfolio page", () => {
     }
   });
 
+  it("presents a native value change without an exchange-rate effect", async () => {
+    mocked.getPortfolioSettings.mockResolvedValue({ ...portfolioConfiguration,
+      settings: { ...portfolioConfiguration.settings, display_currency: "CLP" } });
+    mocked.getPortfolioHistory.mockResolvedValue({ status: "ok", history: [
+      { id: "first", created_at: "2026-08-07T00:00:00Z", complete: 1 },
+    ] });
+    vi.mocked(request).mockImplementation(async path => path.startsWith("/api/portfolio/changes")
+      ? { status: "ok", valuation_basis: "native", reporting_currency: "CLP", from_id: "first", to_id: "snap-1",
+          change: 300, price: 200, fx: 0, inventory: 100, cash: 0, residual: 0,
+          positions: [{ account: "account_1", instrument: "AAA", market: null, currency: "CLP", opening_quantity: 1,
+            closing_quantity: 2, quantity_change: 1, price: 200, fx: 0, inventory: 100, change: 300 }] }
+      : { accounts: [], paper_status: "ok" });
+    await act(async () => { render(<Portfolio />); });
+    expect(vi.mocked(request).mock.calls.some(([path]) => path.includes("baseline_id=first&currency=CLP"))).toBe(true);
+    expect(screen.getAllByText("+CLP 300").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Exchange rates")).toBeNull();
+    fireEvent.click(screen.getByText(/Position changes/));
+    expect(screen.getAllByText("+CLP 200").length).toBe(2);
+  });
+
   it("keeps margin equity in the value change and both contract legs outside it", async () => {
     mocked.getPortfolioHistory.mockResolvedValue({ status: "ok", history: [
       { id: "first", created_at: "2026-08-07T00:00:00Z", complete: 1 },
