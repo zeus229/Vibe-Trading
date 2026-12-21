@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import replace
 
 from src.product.tool_policy import ToolPolicy
@@ -33,19 +34,12 @@ def _get_session_service():
     """Lazy-init session service when ENABLE_SESSION_RUNTIME=true."""
     global _session_service
 
-    import sys as _sys
-    _host = _sys.modules.get("api_server")
-    if _host is not None and hasattr(_host, "_session_service"):
-        host_val = getattr(_host, "_session_service")
-        if host_val is not None:
-            return host_val
-    elif _session_service is not None:
-        return _session_service
+    host_val = _host_attr("_session_service", _session_service)
+    if host_val is not None:
+        return host_val
 
     if not get_env_config().api.enable_session_runtime:
         return None
-
-    import asyncio
 
     from src.session.events import EventBus
     from src.session.runtime_lock import HTTP_SERVER_OWNER, claim_sessions_dir
@@ -109,44 +103,63 @@ def _attach_delivery_listener(event_bus) -> None:
     event_bus.add_listener(_on_event)
 
 
-def _get_channel_runtime():
-    """Lazy-init IM channel runtime without starting platform adapters."""
-    global _channel_runtime, _channel_bus, _channel_manager
+# Guard construction, publication and reset together. Adapter discovery can
+# import large optional SDKs, so it must not run on the HTTP event loop.
+_channel_runtime_lock = asyncio.Lock()
 
-    import sys as _sys
-    _host = _sys.modules.get("api_server")
-    if _host is not None and hasattr(_host, "_channel_runtime"):
-        host_rt = getattr(_host, "_channel_runtime")
-        if host_rt is not None:
-            return host_rt
-    elif _channel_runtime is not None:
-        return _channel_runtime
 
+def _build_channel_runtime(service):
     from src.channels.bus.queue import MessageBus
     from src.channels.config import load_channels_config
     from src.channels.manager import ChannelManager
     from src.channels.runtime import ChannelRuntime
 
-    svc = _get_session_service()
-    if not svc:
-        raise HTTPException(status_code=501, detail="Session runtime not enabled")
-
-    _channel_bus = MessageBus()
+    bus = MessageBus()
     config = load_channels_config()
-    _channel_manager = ChannelManager(config, _channel_bus, session_service=svc)
+    manager = ChannelManager(config, bus, session_service=service)
     global_operators, channel_operators = ChannelRuntime.operators_from_config(config)
-    _channel_runtime = ChannelRuntime(
-        bus=_channel_bus,
-        session_service=svc,
-        manager=_channel_manager,
+    return ChannelRuntime(
+        bus=bus,
+        session_service=service,
+        manager=manager,
         reply_timeout_s=config["reply_timeout_s"],
         operators=global_operators,
         channel_operators=channel_operators,
     )
-    _set_host_attr("_channel_runtime", _channel_runtime)
-    _set_host_attr("_channel_bus", _channel_bus)
-    _set_host_attr("_channel_manager", _channel_manager)
-    return _channel_runtime
+
+
+def _channel_session_service():
+    service = _get_session_service()
+    if not service:
+        raise HTTPException(status_code=501, detail="Session runtime not enabled")
+    return service
+
+
+def _publish_channel_runtime(runtime):
+    global _channel_runtime, _channel_bus, _channel_manager
+    _channel_runtime, _channel_bus, _channel_manager = runtime, runtime.bus, runtime.manager
+    _set_host_attr("_channel_runtime", runtime)
+    _set_host_attr("_channel_bus", runtime.bus)
+    _set_host_attr("_channel_manager", runtime.manager)
+    return runtime
+
+
+def _get_channel_runtime():
+    """Synchronous accessor for callers outside the HTTP request path."""
+    runtime = _host_attr("_channel_runtime", _channel_runtime)
+    if runtime is not None:
+        return runtime
+    return _publish_channel_runtime(_build_channel_runtime(_channel_session_service()))
+
+
+async def _load_channel_runtime():
+    """Resolve under the lifecycle lock, keeping session event binding on the loop."""
+    runtime = _host_attr("_channel_runtime", _channel_runtime)
+    if runtime is not None:
+        return runtime
+    service = _channel_session_service()
+    runtime = await asyncio.to_thread(_build_channel_runtime, service)
+    return _publish_channel_runtime(runtime)
 
 
 def reset_channel_runtime() -> None:

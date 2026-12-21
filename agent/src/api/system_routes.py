@@ -30,6 +30,9 @@ from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field
 
+from src.api._compat import _api_host
+from src.api.security import _configured_api_key
+
 logger = logging.getLogger(__name__)
 
 
@@ -125,7 +128,7 @@ class _SlidingWindowRateLimiter:
             self._hits.clear()
 
 
-# 30 requests / minute / client IP: /correlation runs real cross-asset math on
+# 30 requests / minute / client IP: /correlation/analysis runs real cross-asset math on
 # each hit, so a moderate ceiling is enough to blunt abuse without hurting UX.
 _correlation_rate_limiter = _SlidingWindowRateLimiter(max_requests=30, window_seconds=60.0)
 
@@ -136,59 +139,31 @@ def _client_key(request: Request) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Readiness check (network-free)
+# Readiness check (OAuth may refresh, no model inference)
 # ---------------------------------------------------------------------------
 
 
 def _provider_readiness() -> Tuple[bool, str]:
-    """Report whether the configured LLM provider looks usable, cheaply.
-
-    Mirrors the config-validation portion of
-    ``src.preflight._check_llm_provider`` (provider + model present, a
-    credential derivable) but deliberately omits the outbound base-URL ping:
-    a readiness probe is hit frequently and must never block on the network or
-    incur LLM cost.
+    """Check the same effective model and credentials as the setup checklist.
 
     Returns:
-        ``(ready, reason)`` where ``reason`` is a non-sensitive explanation
-        suitable for returning to a probe when not ready.
+        A readiness flag and a non-sensitive explanation. No model request is sent.
     """
     try:
-        from src.config.accessor import get_env_config
-        from src.providers.registry import provider_env_names
-        from src.providers.settings import _sync_provider_env
-    except Exception as exc:  # noqa: BLE001 — degrade to not-ready, never crash the probe
-        logger.warning("readiness: provider config import failed: %r", exc)
+        from src.providers.openai_codex import get_openai_codex_login_status
+        from src.setup_status import _model
+
+        state, reason = _model(oauth_check=get_openai_codex_login_status)
+    except Exception:
         return False, "provider configuration unavailable"
-
-    cfg = get_env_config()
-    provider = cfg.llm.langchain_provider.strip()
-    model = cfg.llm.langchain_model_name.strip()
-    if not provider:
-        return False, "LLM provider not configured"
-    if not model:
-        return False, "LLM model not configured"
-
-    # OAuth-based providers carry no API key; a local login token stands in.
-    if provider.lower() in {"openai-codex", "openai_codex"}:
-        try:
-            from src.providers.openai_codex import get_openai_codex_login_status
-
-            if not get_openai_codex_login_status():
-                return False, "provider OAuth login not found"
-        except Exception as exc:  # noqa: BLE001 — treat unknown OAuth state as not-ready
-            logger.warning("readiness: OAuth status check failed: %r", exc)
-            return False, "provider OAuth status unavailable"
+    if state == "configured":
         return True, "ready"
+    return False, {
+        "credentials_required": "LLM provider credential not configured",
+        "model_required": "LLM provider or model not configured",
+        "login_not_checked": "provider login not available",
+    }.get(reason, "provider configuration unavailable")
 
-    _sync_provider_env()
-    key_env, _base_env = provider_env_names(provider, model)
-    # key_env is None for keyless local providers (e.g. Ollama).
-    if key_env is not None:
-        has_key = bool(os.getenv(key_env, "") or os.getenv("OPENAI_API_KEY", ""))  # noqa: env-gate — readiness credential probe
-        if not has_key:
-            return False, "LLM provider credential not configured"
-    return True, "ready"
 
 
 # ---------------------------------------------------------------------------
@@ -206,9 +181,7 @@ def register_system_routes(
     when not passed explicitly.
     """
     # Resolve host dependencies via sys.modules fallback
-    import sys as _sys
-
-    host = _sys.modules.get("api_server") or _sys.modules.get("agent.api_server")
+    host = _api_host()
 
     if host is None:
         raise RuntimeError(
@@ -218,13 +191,12 @@ def register_system_routes(
 
     _security = host._security
     _require_shutdown_authorization = host._require_shutdown_authorization
-    _configured_api_key = host._configured_api_key
     require_auth = host.require_auth
     _app_version = app_version if app_version is not None else host.APP_VERSION
 
     def _get_terminate_process():
         """Late-access _terminate_current_process for test monkeypatch compat."""
-        h = _sys.modules.get("api_server") or _sys.modules.get("agent.api_server")
+        h = _api_host()
         if h is not None:
             fn = getattr(h, "_terminate_current_process", None)
             if fn is not None:
@@ -259,11 +231,6 @@ def register_system_routes(
         """
         return _health_payload()
 
-    @app.get("/health", response_model=HealthResponse)
-    async def health_check():
-        """Backward-compatible alias for ``/live`` (legacy monitors)."""
-        return _health_payload()
-
     @app.get("/ready")
     async def readiness_probe():
         """Readiness: the configured LLM provider looks usable.
@@ -272,7 +239,8 @@ def register_system_routes(
         provider/model/credential is not configured, so orchestrators can hold
         traffic until the agent can actually serve requests.
         """
-        ready, reason = _provider_readiness()
+        # Token renewal and its cross-process lock must not block /live.
+        ready, reason = await asyncio.to_thread(_provider_readiness)
         if not ready:
             raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=reason)
         return {
@@ -288,6 +256,11 @@ def register_system_routes(
         days: int = Query(90, ge=7, le=365),
         method: str = Query("pearson"),
         include_regime: bool = Query(False),
+        corr_window: int = Query(60, description="Rolling correlation window in bars", ge=5, le=250),
+        edge_threshold: float = Query(0.5, description="|corr| level at which a pair counts as an edge", gt=0.0, lt=1.0),
+        smooth_window: int = Query(5, description="Trailing smoothing window in bars", ge=1, le=60),
+        enter_threshold: float = Query(0.65, description="Smoothed density that opens a FUSED regime", gt=0.0, lt=1.0),
+        exit_threshold: float = Query(0.45, description="Smoothed density that closes a FUSED regime (must be below enter_threshold)", gt=0.0, lt=1.0),
     ):
         """Return matrix and optional regime from one price snapshot."""
         from backtest.correlation import compute_correlation_analysis
@@ -300,103 +273,18 @@ def register_system_routes(
         if method not in ("pearson", "spearman"):
             raise HTTPException(status_code=400, detail="method must be pearson or spearman")
         try:
-            return await asyncio.to_thread(compute_correlation_analysis, codes=code_list, days=days, method=method, include_regime=include_regime)
+            if exit_threshold >= enter_threshold:
+                raise ValueError("exit_threshold must be below enter_threshold")
+            return await asyncio.to_thread(
+                compute_correlation_analysis, codes=code_list, days=days, method=method,
+                include_regime=include_regime, corr_window=corr_window, edge_threshold=edge_threshold,
+                smooth_window=smooth_window, enter_threshold=enter_threshold, exit_threshold=exit_threshold,
+            )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
         except Exception:
             logger.exception("correlation analysis failed")
             raise HTTPException(status_code=502, detail="Data request failed. Check data-source connectivity and retry.")
-
-    @app.get("/correlation", dependencies=[Depends(require_auth)])
-    async def get_correlation_matrix(
-        request: Request,
-        codes: str = Query(..., description="Comma-separated asset codes, e.g. BTC-USDT,ETH-USDT,SPY"),
-        days: int = Query(90, description="Lookback window in days", ge=7, le=365),
-        method: str = Query("pearson", description="Correlation method: pearson or spearman"),
-    ):
-        """Compute cross-asset correlation matrix from daily returns.
-
-        Fetches price data for each code via available data loaders,
-        computes pairwise correlation of daily returns over the lookback window.
-        """
-        from backtest.correlation import compute_correlation_matrix
-
-        if not _correlation_rate_limiter.allow(_client_key(request)):
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="Rate limit exceeded, try again later",
-            )
-
-        code_list = [c.strip() for c in codes.split(",") if c.strip()]
-        if len(code_list) < 2:
-            raise HTTPException(status_code=400, detail="At least 2 asset codes required")
-        if len(code_list) > 20:
-            raise HTTPException(status_code=400, detail="Maximum 20 assets per request")
-        if method not in ("pearson", "spearman"):
-            raise HTTPException(status_code=400, detail="method must be 'pearson' or 'spearman'")
-
-        try:
-            result = await asyncio.to_thread(
-                compute_correlation_matrix, codes=code_list, days=days, method=method
-            )
-            return result
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc))
-        except Exception:
-            logger.exception("Correlation computation failed for codes=%s", code_list)
-            raise HTTPException(status_code=500, detail="Correlation computation failed")
-
-    @app.get("/correlation/regime", dependencies=[Depends(require_auth)])
-    async def get_correlation_regime(
-        request: Request,
-        codes: str = Query(..., description="Comma-separated asset codes, e.g. BTC-USDT,ETH-USDT,SPY"),
-        days: int = Query(90, description="Timeline length in daily bars", ge=30, le=365),
-        corr_window: int = Query(60, description="Rolling correlation window in bars", ge=5, le=250),
-        edge_threshold: float = Query(0.5, description="|corr| level at which a pair counts as an edge", gt=0.0, lt=1.0),
-        smooth_window: int = Query(5, description="Trailing smoothing window in bars", ge=1, le=60),
-        enter_threshold: float = Query(0.65, description="Smoothed density that opens a FUSED regime", gt=0.0, lt=1.0),
-        exit_threshold: float = Query(0.45, description="Smoothed density that closes a FUSED regime (must be below enter_threshold)", gt=0.0, lt=1.0),
-    ):
-        """Correlation-regime timeline: edge density + hysteresis over time.
-
-        Applies Mode 1 of the correlation-regime skill to the same price data
-        /correlation uses: rolling pairwise correlations are reduced to an
-        edge-density series, causally smoothed, and run through a two-threshold
-        hysteresis state machine. Descriptive risk context, not a trading
-        signal. Shares /correlation's rate-limit budget.
-        """
-        from backtest.regime import compute_regime_timeline
-
-        if not _correlation_rate_limiter.allow(_client_key(request)):
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="Rate limit exceeded, try again later",
-            )
-
-        code_list = [c.strip() for c in codes.split(",") if c.strip()]
-        if len(code_list) < 2:
-            raise HTTPException(status_code=400, detail="At least 2 asset codes required")
-        if len(code_list) > 20:
-            raise HTTPException(status_code=400, detail="Maximum 20 assets per request")
-        if exit_threshold >= enter_threshold:
-            raise HTTPException(status_code=400, detail="exit_threshold must be below enter_threshold")
-
-        try:
-            return await asyncio.to_thread(
-                compute_regime_timeline,
-                codes=code_list,
-                days=days,
-                corr_window=corr_window,
-                edge_threshold=edge_threshold,
-                smooth_window=smooth_window,
-                enter_threshold=enter_threshold,
-                exit_threshold=exit_threshold,
-            )
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc))
-        except Exception:
-            logger.exception("Regime timeline computation failed for codes=%s", code_list)
-            raise HTTPException(status_code=500, detail="Regime timeline computation failed")
 
     @app.post("/system/shutdown")
     async def shutdown_local_api(
@@ -442,7 +330,7 @@ def register_system_routes(
             "service": "Vibe-Trading API",
             "version": _app_version,
             "docs": "/docs",
-            "health": "/health",
+            "health": "/live",
         }
 
     # --- API documentation ---

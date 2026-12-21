@@ -4,12 +4,6 @@ from __future__ import annotations
 from cli.commands import common
 from cli.commands import connectors
 
-def _authorize_timeout_seconds() -> float:
-    """Resolve the OAuth authorize handshake deadline in seconds."""
-    raw = common.get_env_config().agent_tuning.vibe_live_authorize_timeout_s
-    return float(raw) if raw and raw > 0 else float(_LIVE_AUTHORIZE_INIT_TIMEOUT_SECONDS)
-
-
 def _live_api_base() -> str:
     """Return the base URL of the running API server for runner-control calls."""
     return common.get_env_config().api.vibe_trading_api_url.rstrip("/")
@@ -138,27 +132,9 @@ def cmd_live_authorize(broker: str) -> int:
         "once the broker redirects back.[/dim]"
     )
     try:
-        from src.tools.mcp import build_mcp_tool_wrappers
+        from src.tools.mcp import authorization_config, build_mcp_tool_wrappers
 
-        # Raise both timeouts so lazy OAuth discovery can finish a multi-minute sign-in.
-        authorize_timeout = _authorize_timeout_seconds()
-        if hasattr(server_config, "model_copy"):
-            updates: dict[str, float] = {}
-            configured_init_timeout = getattr(server_config, "init_timeout", None)
-            if (
-                configured_init_timeout is None
-                or float(configured_init_timeout) < authorize_timeout
-            ):
-                updates["init_timeout"] = authorize_timeout
-            configured_tool_timeout = getattr(server_config, "tool_timeout", None)
-            if (
-                configured_tool_timeout is None
-                or float(configured_tool_timeout) < authorize_timeout
-            ):
-                updates["tool_timeout"] = authorize_timeout
-            if updates:
-                server_config = server_config.model_copy(update=updates)
-
+        server_config = authorization_config(server_config)
         # A retry would start a new callback server and orphan the user’s OAuth sign-in (#259).
         tools = build_mcp_tool_wrappers(
             key, server_config, max_list_tools_attempts=1
@@ -178,20 +154,20 @@ def cmd_live_authorize(broker: str) -> int:
     return common.EXIT_SUCCESS
 
 
-def _format_expiry_countdown(expires_at: str) -> str:
-    """Return a human-readable countdown to ``expires_at`` (ISO-8601 UTC)."""
+def _format_expiry_countdown(expires_at: str) -> tuple[str, bool]:
+    """Return the countdown and whether the mandate is expired or unreadable."""
     from datetime import datetime, timezone
 
     try:
         parsed = datetime.fromisoformat(expires_at.replace("Z", "+00:00"))
     except ValueError:
-        return f"{expires_at} (unparseable)"
+        return f"{expires_at} (unparseable)", True
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=timezone.utc)
     delta = parsed - datetime.now(timezone.utc)
     secs = int(delta.total_seconds())
     if secs <= 0:
-        return f"{expires_at} (EXPIRED)"
+        return f"{expires_at} (EXPIRED)", True
     days, rem = divmod(secs, 86400)
     hours, rem = divmod(rem, 3600)
     minutes = rem // 60
@@ -201,7 +177,7 @@ def _format_expiry_countdown(expires_at: str) -> str:
         human = f"{hours}h {minutes}m"
     else:
         human = f"{minutes}m"
-    return f"{expires_at} (in {human})"
+    return f"{expires_at} (in {human})", False
 
 
 def _runner_id_for(broker: str) -> str:
@@ -271,7 +247,8 @@ def cmd_live_status(broker: common.Optional[str] = None) -> int:
         Success exit code after printing the status report.
     """
     from src.live.halt import halt_flag_set, read_halt
-    from src.live.mandate.model import MANDATE_SCHEMA_VERSION
+    from datetime import datetime, timezone
+    from src.live.mandate.model import MANDATE_SCHEMA_VERSION, consent_current
     from src.live.mandate.store import load_mandate
 
     key = (broker or _DEFAULT_LIVE_BROKER).strip().lower()
@@ -307,16 +284,23 @@ def cmd_live_status(broker: common.Optional[str] = None) -> int:
         )
     else:
         caps = mandate.hard_caps
-        table.add_row("Mandate", "[green]active[/green]")
-        table.add_row("  Max order", f"${caps.max_order_notional_usd:,.0f}")
-        table.add_row("  Max exposure", f"${caps.max_total_exposure_usd:,.0f}")
+        allowed = mandate.universe.allowed_symbols
+        countdown, expired = _format_expiry_countdown(mandate.consent.expires_at)
+        status = "[green]active[/green]" if allowed else "[red]renew to approve symbols[/red]"
+        if not expired and not consent_current(mandate.consent, datetime.now(timezone.utc)):
+            status = "[red]check consent time and system clock[/red] (read-only)"
+        table.add_row("Mandate", "[red]expired[/red] (read-only)" if expired else status)
+        table.add_row("  Allowed symbols", ", ".join(allowed) or "[red]none[/red]")
+        table.add_row("  Leverage basis", f"${caps.account_funding_usd:,}")
+        table.add_row("  Max order", f"${caps.max_order_notional_usd:,}")
+        table.add_row("  Max exposure", f"${caps.max_total_exposure_usd:,}")
         table.add_row("  Max leverage", f"{caps.max_leverage:g}x")
         table.add_row("  Trades/day", str(caps.max_trades_per_day))
         table.add_row(
             "  Instruments",
             ", ".join(i.value for i in caps.allowed_instruments) or "[red]none[/red]",
         )
-        table.add_row("  Expires", _format_expiry_countdown(mandate.consent.expires_at))
+        table.add_row("  Expires", countdown)
 
     common.console.print(table)
     return common.EXIT_SUCCESS
@@ -502,5 +486,3 @@ def _live_profile_connector(
     return common.EXIT_SUCCESS, profile.connector
 
 _DEFAULT_LIVE_BROKER = "robinhood"
-_LIVE_AUTHORIZE_INIT_TIMEOUT_SECONDS = 300.0
-_LIVE_AUTHORIZE_TIMEOUT_ENV = "VIBE_LIVE_AUTHORIZE_TIMEOUT_SECONDS"

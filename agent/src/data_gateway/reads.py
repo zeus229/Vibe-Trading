@@ -13,6 +13,7 @@ from functools import wraps
 import inspect
 import hashlib
 import json
+import math
 import os
 import time
 import uuid
@@ -25,14 +26,24 @@ document_read_budget = ContextVar("gateway_document_read_budget", default=False)
 
 def _usable(value):
     if isinstance(value, str):
+        def finite_number(token):
+            number = float(token)
+            if not math.isfinite(number):
+                raise ValueError("Non-finite JSON number")
+            return number
+
         try:
-            value = json.loads(value)
+            value = json.loads(value, parse_constant=finite_number, parse_float=finite_number)
         except (TypeError, ValueError):
             return False
     if not isinstance(value, (dict, list)):
         return False
 
     def incomplete(item):
+        # json.loads accepts NaN/Infinity and overflows numeric tokens such as
+        # 1e400. Check parsed numbers as well as the original Python envelopes.
+        if isinstance(item, float):
+            return not math.isfinite(item)
         if isinstance(item, dict):
             if (
                 item.get("error")
@@ -44,7 +55,7 @@ def _usable(value):
             ):
                 return True
             return any(incomplete(child) for child in item.values())
-        return isinstance(item, list) and any(incomplete(child) for child in item)
+        return isinstance(item, (list, tuple)) and any(incomplete(child) for child in item)
 
     return not incomplete(value)
 
@@ -122,8 +133,10 @@ def read(
     if not cacheable:
         key = "reader:uncached:" + uuid.uuid4().hex
     cached = gateway.cache.get(key) if cacheable else None
-    if cached and time.time() - cached["stored_at"] <= gateway.config.ttl:
-        return cached["payload"]["value"]
+    cached_payload = cached.get("payload") if cached else None
+    cached_value = cached_payload.get("value") if isinstance(cached_payload, dict) else None
+    if cached and time.time() - cached["stored_at"] <= gateway.config.ttl and _usable(cached_value):
+        return cached_value
     from backtest.loaders.acquisition import source_deadline
 
     until = time.monotonic() + request_timeout

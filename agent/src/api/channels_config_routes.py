@@ -21,14 +21,16 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import sys as _sys
 from collections import defaultdict
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 from fastapi import Depends, FastAPI, HTTPException, status
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from src.api._compat import _api_host
 from src.api import state as _state
 from src.channels import config as _channels_config
 from src.channels.bus.events import OutboundMessage
@@ -41,6 +43,8 @@ from src.channels.config_meta import (
     split_values_secrets,
 )
 from src.channels.registry import (
+    _enabled_flag,
+    _section_enabled,
     discover_channel_names,
     inspect_channel,
     inspect_channels,
@@ -75,7 +79,7 @@ _MANAGER_OVERRIDE_KEYS = frozenset(
 
 # Per-channel PUT/test serialization + one lock around runtime reset/rebuild.
 _channel_locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
-_runtime_lock = asyncio.Lock()
+_runtime_lock = _state._channel_runtime_lock
 
 
 # ---------------------------------------------------------------------------
@@ -104,17 +108,13 @@ class ChannelTestRequest(BaseModel):
 
     model_config = ConfigDict(extra="allow")
 
+    smtp_only: bool = False
     config: dict[str, Any] | None = None
 
 
 # ---------------------------------------------------------------------------
 # Helpers (host state resolved via sys.modules, late-access for monkeypatch)
 # ---------------------------------------------------------------------------
-
-
-def _host():
-    """Return the ``api_server`` host module for late-access attribute reads."""
-    return _sys.modules.get("api_server") or _sys.modules.get("agent.api_server")
 
 
 def _known_channel_names() -> set[str]:
@@ -238,7 +238,7 @@ def _supports_connection_test(name: str) -> bool:
 
 def _live_status(name: str) -> dict[str, Any]:
     """Return the running manager's status entry for *name* ({} if no runtime)."""
-    runtime = getattr(_host(), "_channel_runtime", None)
+    runtime = getattr(_api_host(), "_channel_runtime", None)
     if runtime is None:
         return {}
     live = (runtime.status().get("channels") or {}).get(name)
@@ -248,6 +248,10 @@ def _live_status(name: str) -> dict[str, Any]:
 def _channel_entry(name: str, section: dict[str, Any], status_map: dict[str, Any]) -> dict[str, Any]:
     """Build one channel's GET-shape entry; secrets are masked, never returned."""
     values, secrets = split_values_secrets(name, _effective_section(name, section))
+    fields = channel_field_hints(name)
+    for key in ["enabled", *(field["key"] for field in fields if field["type"] == "bool")]:
+        if key in values:
+            values[key] = _enabled_flag(values[key])
     available = bool(status_map.get("available", False))
     return {
         "display_name": str(status_map.get("display_name") or name),
@@ -259,7 +263,7 @@ def _channel_entry(name: str, section: dict[str, Any], status_map: dict[str, Any
         "error_at": str(status_map.get("error_at") or ""),
         "supports_test": _supports_connection_test(name),
         "sdk_available": bool(status_map.get("sdk_available", available)),
-        "fields": channel_field_hints(name),
+        "fields": fields,
         "values": values,
         "secrets": secrets,
         "pdf_password_configured": bool(
@@ -412,14 +416,15 @@ async def _hot_apply(
     best-effort notice to the channel's last chat, so a disruption that was
     previously log-only becomes an explained one (#1625).
     """
-    host = _host()
-    runtime = getattr(host, "_channel_runtime", None)
-    if runtime is None:
-        return "deferred", None
-    if not runtime.status().get("running"):
-        async with _runtime_lock:
+    host = _api_host()
+    # A cold status read may still be building from the pre-write config.
+    async with _runtime_lock:
+        runtime = getattr(host, "_channel_runtime", None)
+        if runtime is None:
+            return "deferred", None
+        if not runtime.status().get("running"):
             _state.reset_channel_runtime()
-        return "reset", None
+            return "reset", None
     try:
         await runtime.manager.reload_channel(name, section)
         return "hot_swapped", None
@@ -444,7 +449,8 @@ async def _hot_apply(
                     exc_info=True,
                 )
             _state.reset_channel_runtime()
-            fresh = host._get_channel_runtime()
+            # A running runtime already owns the loop-bound session service.
+            fresh = await asyncio.to_thread(host._get_channel_runtime)
             await fresh.start(start_manager=True)
         if last_chat_id is not None:
             await _publish_reset_notice(fresh, name, last_chat_id)
@@ -462,7 +468,7 @@ async def _apply_update(name: str, payload: ChannelConfigUpdateRequest) -> dict[
     sanitized one-line explanation (bounded, URL userinfo stripped); the key
     is absent on every other path.
     """
-    stored = _stored_section(name)
+    stored = await asyncio.to_thread(_stored_section, name)
     patch = _drop_echoed_url_rewrites(
         stored, _normalize_nullable_blanks(name, _patch_of(name, payload.config))
     )
@@ -471,13 +477,13 @@ async def _apply_update(name: str, payload: ChannelConfigUpdateRequest) -> dict[
     for key in clears:
         merged.pop(key, None)
 
-    cls, instance = _build_ephemeral(name, merged)
+    cls, instance = await asyncio.to_thread(_build_ephemeral, name, merged)
 
     unknown = _unknown_keys(cls, patch)
     if unknown:
         raise _reject_validation(unknown)
 
-    enabling = bool(merged.get("enabled")) and not bool(stored.get("enabled"))
+    enabling = _section_enabled(merged) and not _section_enabled(stored)
     if enabling and cls.supports_connection_test and not payload.skip_verify:
         try:
             probe = await instance.test_connection()
@@ -524,7 +530,7 @@ async def _apply_update(name: str, payload: ChannelConfigUpdateRequest) -> dict[
         after.update(instance.config.model_dump(by_alias=True, exclude=computed))
     changed = {key for key in before.keys() | after.keys() if before.get(key) != after.get(key)}
     noop_keys = cls.hot_reload_noop_keys | _MANAGER_OVERRIDE_KEYS
-    runtime = getattr(_host(), "_channel_runtime", None)
+    runtime = getattr(_api_host(), "_channel_runtime", None)
     if (
         changed <= noop_keys
         and runtime is not None
@@ -540,9 +546,9 @@ async def _apply_update(name: str, payload: ChannelConfigUpdateRequest) -> dict[
     return response
 
 
-async def _run_test(name: str, body: dict[str, Any] | None, clears: list[str]) -> dict[str, Any]:
+async def _run_test(name: str, body: dict[str, Any] | None, clears: list[str], *, smtp_only: bool = False) -> dict[str, Any]:
     """Probe credentials on an ephemeral instance; never persists anything."""
-    stored = _stored_section(name)
+    stored = await asyncio.to_thread(_stored_section, name)
     patch = _drop_echoed_url_rewrites(
         stored, _normalize_nullable_blanks(name, _patch_of(name, body or {})),
     )
@@ -582,7 +588,12 @@ async def _run_test(name: str, body: dict[str, Any] | None, clears: list[str]) -
         return _result(False, "invalid_credentials", f"validation_error: {type(exc).__name__}", sdk_fallback)
 
     try:
-        probe = await instance.test_connection()
+        if smtp_only:
+            from src.channels.email_probe import test_connection
+
+            probe = await test_connection(instance.config, smtp_only=True)
+        else:
+            probe = await instance.test_connection()
     except Exception as exc:  # probe adapters may also raise SDK/network errors
         probe = {"ok": False, "code": "network", "detail": f"{type(exc).__name__}: {exc}"}
     code = probe.get("code")
@@ -613,7 +624,7 @@ def register_channels_config_routes(
     ``sys.modules`` when not passed explicitly (same idiom as
     ``channels_routes`` / ``settings_routes``).
     """
-    host = _sys.modules.get("api_server") or _sys.modules.get("agent.api_server")
+    host = _api_host()
 
     if host is None:
         raise RuntimeError(
@@ -626,19 +637,9 @@ def register_channels_config_routes(
     if require_settings_write_auth is None:
         require_settings_write_auth = host.require_settings_write_auth
 
-    @app.get("/channels/config", dependencies=[Depends(require_auth)])
-    async def get_channels_config():
-        """Return every channel's config form data with masked secrets."""
+    def _config_snapshot(running, live):
         availability = inspect_channels()
         disk = _channels_config.load_channels_config()
-        runtime = getattr(host, "_channel_runtime", None)
-        running = False
-        live: dict[str, Any] = {}
-        if runtime is not None:
-            snapshot = runtime.status()
-            running = bool(snapshot.get("running"))
-            live = snapshot.get("channels") or {}
-
         path = get_config_path()
         channels: dict[str, Any] = {}
         for name in sorted(availability):
@@ -650,12 +651,26 @@ def register_channels_config_routes(
             channels[name] = _channel_entry(
                 name, section if isinstance(section, dict) else {}, status_map
             )
-        return {
+        payload = {
             "config_path": _display_config_path(path),
             "writable": path.suffix.lower() == ".json",
             "runtime_running": running,
             "channels": channels,
         }
+        return JSONResponse(jsonable_encoder(payload))
+
+    @app.get("/channels/config", dependencies=[Depends(require_auth)])
+    async def get_channels_config():
+        """Return every channel's config form data with masked secrets."""
+        runtime = getattr(host, "_channel_runtime", None)
+        running = False
+        live: dict[str, Any] = {}
+        if runtime is not None:
+            snapshot = runtime.status()
+            running = bool(snapshot.get("running"))
+            live = snapshot.get("channels") or {}
+
+        return await asyncio.to_thread(_config_snapshot, running, live)
 
     @app.put(
         "/channels/config/{name}",
@@ -676,5 +691,7 @@ def register_channels_config_routes(
         """Probe credentials ephemerally; never writes to the config file."""
         if name not in _known_channel_names():
             raise HTTPException(status_code=404, detail=f"Unknown channel: {name}")
+        if payload.smtp_only and name != "email":
+            raise HTTPException(status_code=422, detail="SMTP checks require the email channel.")
         async with _channel_locks[name]:
-            return await _run_test(name, payload.config, _clear_flags(payload.model_extra))
+            return await _run_test(name, payload.config, _clear_flags(payload.model_extra), smtp_only=payload.smtp_only)

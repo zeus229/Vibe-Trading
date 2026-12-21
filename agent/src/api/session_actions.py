@@ -13,7 +13,7 @@ from typing import Any, Dict, Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from src.api.goal_routes import _get_goal_store
 from src.api.session_http import (
@@ -36,12 +36,13 @@ logger = logging.getLogger(__name__)
 # ============================================================================
 # Web chat creates the session with the raw prompt (``prompt.trim().slice(0, 50)``
 # in frontend/src/pages/Agent.tsx) but POSTs a wrapped first message. These
-# mirror frontend/src/lib/chatPrompt.ts (SWARM_PROMPT_PREFIX),
+# mirror frontend/src/lib/chatPrompt.ts (deskPromptPrefix),
 # frontend/src/lib/attachments.ts (the ``[Uploaded files: ...]`` envelope) and
 # Agent.tsx (GOAL_KICKOFF_PREFIX), and are stripped the way ``toDisplayPrompt``
 # strips them, so the auto-title route can tell a wrapped first prompt from a
 # genuine manual rename.
-_SWARM_PROMPT_PREFIX = (
+_DESK_PROMPT_PREFIX = "[Desk mode] Use run_desk to assemble the most suitable specialist team for this task.\n\n"
+_LEGACY_SWARM_PROMPT_PREFIX = (
     "[Swarm Team Mode] Use the swarm tool to assemble the best specialist team "
     "for this task. Auto-select the most appropriate preset.\n\n"
 )
@@ -81,8 +82,10 @@ def _strip_prompt_wrappers(content: str) -> str:
         legacy = _LEGACY_ATTACHMENT.match(content)
         if legacy:
             content = content[legacy.end():]
-    if content.startswith(_SWARM_PROMPT_PREFIX):
-        content = content[len(_SWARM_PROMPT_PREFIX):]
+    for prefix in (_DESK_PROMPT_PREFIX, _LEGACY_SWARM_PROMPT_PREFIX):
+        if content.startswith(prefix):
+            content = content[len(prefix):]
+            break
     if content.startswith(_GOAL_KICKOFF_PREFIX):
         content = content[len(_GOAL_KICKOFF_PREFIX):]
     return content
@@ -127,9 +130,17 @@ async def _validated_model_selection(raw: Any):
 
 
 async def _validated_session_config(config: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
-    """Hold a model selection written at creation to the same rules as PUT."""
+    """Hold a model selection written at creation to the same rules as PUT.
+
+    ``attach_policy`` (``auto`` or ``explicit``) says whether the first research
+    save attaches the session to a project; a creator that sends none gets
+    ``explicit``.
+    """
+    from src.projects.session import ATTACH_POLICIES
     from src.providers.selection import SESSION_CONFIG_KEY
 
+    if config and "attach_policy" in config and config["attach_policy"] not in ATTACH_POLICIES:
+        raise HTTPException(status_code=422, detail=f"attach_policy must be one of {', '.join(ATTACH_POLICIES)}")
     if not config or SESSION_CONFIG_KEY not in config:
         return config
     checked = {key: value for key, value in config.items() if key != SESSION_CONFIG_KEY}
@@ -192,6 +203,27 @@ def register_session_submissions(app: FastAPI, host) -> None:
         return result
 
 
+class SessionProjectRequest(BaseModel):
+    """Attach a project to a session, or detach with null."""
+
+    model_config = ConfigDict(extra="forbid")
+    project_id: Optional[str] = Field(..., max_length=64)
+
+
+def _attached_project(svc, session_id: str) -> Optional[Dict[str, Any]]:
+    """The session's attach record with the project's name and status, or None."""
+    from src.projects.session import session_state_project
+    from src.projects.shared import get_store
+
+    attached = session_state_project(session_id, svc.store.base_dir)
+    if attached is None:
+        return None
+    record = get_store().get_project(attached["id"])
+    return {"project_id": attached["id"], "pinned": bool(attached.get("pinned")),
+            "name": record.name if record is not None else None,
+            "status": record.status if record is not None else "missing"}
+
+
 def register_session_actions(app: FastAPI, host) -> None:
     """Register actions with the host authentication dependencies."""
     @app.post(
@@ -227,6 +259,30 @@ def register_session_actions(app: FastAPI, host) -> None:
             raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
         _get_goal_store().delete_session_goals(session_id)
         return {"status": "deleted", "session_id": session_id}
+
+    @app.get("/sessions/{session_id}/project", dependencies=[Depends(host.require_auth)])
+    async def get_session_project(session_id: str):
+        """The research project attached to a session (#2518), with its name."""
+        host._validate_path_param(session_id, "session_id")
+        svc, _ = existing_session(host, session_id)
+        return {"project": _attached_project(svc, session_id)}
+
+    @app.put("/sessions/{session_id}/project", dependencies=[Depends(host.require_auth)])
+    async def set_session_project(session_id: str, request: SessionProjectRequest):
+        """Attach a research project to an idle session (pinned), or detach it with null.
+
+        ``async def`` on purpose: ``SessionService.set_project`` must run on
+        the event-loop thread so no message can queue behind its claim.
+        """
+        host._validate_path_param(session_id, "session_id")
+        svc, _ = existing_session(host, session_id)
+        try:
+            svc.set_project(session_id, request.project_id)
+        except SessionBusyError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return {"project": _attached_project(svc, session_id)}
 
     @app.patch("/sessions/{session_id}", dependencies=[Depends(host.require_auth)])
     async def update_session(session_id: str, req: UpdateSessionRequest):
@@ -378,6 +434,21 @@ def register_session_actions(app: FastAPI, host) -> None:
                 detail=f"No waiting message {input_id} in session {session_id}",
             )
         return {"status": "discarded", "session_id": session_id, "input": removed}
+
+    @app.get("/sessions/{session_id}/background", dependencies=[Depends(host.require_auth)])
+    async def background_tasks(session_id: str):
+        host._validate_path_param(session_id, "session_id")
+        svc, _ = existing_session(host, session_id)
+        return {"tasks": svc.background_tasks(session_id)}
+
+    @app.post("/sessions/{session_id}/background/{task_id}/cancel", dependencies=[Depends(host.require_auth)])
+    async def cancel_background(session_id: str, task_id: str):
+        host._validate_path_param(session_id, "session_id")
+        host._validate_path_param(task_id, "task_id")
+        svc, _ = existing_session(host, session_id)
+        if not svc.cancel_background(session_id, task_id):
+            raise HTTPException(404, detail="Task no longer active. Refresh the session task list.")
+        return {"task_id": task_id, "status": "cancelling"}
 
     @app.post("/sessions/{session_id}/cancel", dependencies=[Depends(host.require_auth)])
     async def cancel_session(session_id: str):

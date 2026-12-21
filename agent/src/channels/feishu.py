@@ -22,6 +22,7 @@ from rich.markup import escape
 from rich.panel import Panel
 from rich.text import Text
 
+from src.utils.markdown_tables import split_pipe_row
 from src.channels.bus.events import DeliveryReceipt, OutboundMessage
 from src.channels.bus.queue import MessageBus
 from src.channels import feishu_probe
@@ -362,15 +363,6 @@ def _extract_post_content(content_json: dict) -> tuple[str, list[str]]:
                 return text or "", imgs
 
     return "", []
-
-
-def _extract_post_text(content_json: dict) -> str:
-    """Extract plain text from Feishu post (rich text) message content.
-
-    Legacy wrapper for _extract_post_content, returns only text.
-    """
-    text, _ = _extract_post_content(content_json)
-    return text
 
 
 class FeishuConfig(BaseModel):
@@ -1145,18 +1137,8 @@ class FeishuChannel(BaseChannel):
         if len(lines) < 3:
             return None
 
-        def split(_line: str) -> list[str]:
-            # Peel only the row's bounding pipes; str.strip("|") would also
-            # drop empty leading/trailing cells (||Name| → Name).
-            parts = _line.strip().split("|")
-            if parts and parts[0] == "":
-                parts = parts[1:]
-            if parts and parts[-1] == "":
-                parts = parts[:-1]
-            return [c.strip() for c in parts]
-
-        headers = [cls._strip_md_formatting(h) for h in split(lines[0])]
-        rows = [[cls._strip_md_formatting(c) for c in split(_line)] for _line in lines[2:]]
+        headers = [cls._strip_md_formatting(h) for h in split_pipe_row(lines[0])]
+        rows = [[cls._strip_md_formatting(c) for c in split_pipe_row(_line)] for _line in lines[2:]]
         columns = [
             {"tag": "column", "name": f"c{i}", "display_name": h, "width": "auto"}
             for i, h in enumerate(headers)
@@ -2230,20 +2212,31 @@ class FeishuChannel(BaseChannel):
                 )
 
         message_ids: list[str] = []
-        for message_type, payload in payloads:
-            message_id = await loop.run_in_executor(
-                None,
-                self._send_message_sync,
-                receive_id_type,
-                msg.chat_id,
-                message_type,
-                payload,
-            )
-            if not message_id:
-                raise RuntimeError(
-                    f"Feishu did not acknowledge {message_type} message delivery"
+        try:
+            for message_type, payload in payloads:
+                message_id = await loop.run_in_executor(
+                    None,
+                    self._send_message_sync,
+                    receive_id_type,
+                    msg.chat_id,
+                    message_type,
+                    payload,
                 )
-            message_ids.append(message_id)
+                if not message_id:
+                    raise RuntimeError(
+                        f"Feishu did not acknowledge {message_type} message delivery"
+                    )
+                message_ids.append(message_id)
+        except asyncio.CancelledError:
+            if message_ids:
+                msg.metadata["_confirmed_parts"] = len(message_ids)
+            raise
+        except Exception:
+            if message_ids:
+                from src.channels.delivery import DeliveryFailure
+
+                raise DeliveryFailure("partial", confirmed=len(message_ids)) from None
+            raise
         return DeliveryReceipt(
             status="sent",
             provider_message_id=message_ids[-1],
