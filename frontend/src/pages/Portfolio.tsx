@@ -477,9 +477,22 @@ export function Portfolio() {
 
   const latestCompleteAt = history.length ? history[history.length - 1].created_at : undefined;
   const nativeValuation = nativeDisplay ? snapshot?.valuation?.native_by_currency?.[displayCurrency] : undefined;
-  const canonicalDailyChangePct = nativeDisplay && snapshot?.daily_change?.status === "ready"
+  // Before the first trade a source repeats the previous close: that is no move, not a 0% one.
+  const sessionPending = snapshot?.daily_change?.session_started === false;
+  const canonicalDailyChangePct = nativeDisplay && snapshot?.daily_change?.status === "ready" && !sessionPending
     ? snapshot.daily_change.pct
     : null;
+  const moveDates = nativeDisplay ? snapshot?.daily_change?.as_of_dates ?? [] : [];
+  const calendarDay = (value: string) => new Date(`${value}T12:00:00`).toLocaleDateString(uiLocale());
+  const share = (value: number) => new Intl.NumberFormat(uiLocale(), { style: "percent", maximumFractionDigits: 1 }).format(value / 100);
+  const movedToday = !moveDates.length || moveDates.some(row => dayKey(`${row.as_of}T12:00:00`) === dayKey(new Date().toISOString()));
+  const undatedShare = snapshot?.daily_change?.undated_weight_pct ?? 0;
+  const moveNote = !snapshot || !moveDates.length ? t("portfolio.metrics.changeCanonicalNote")
+    : [sessionPending ? t("portfolio.metrics.changePending")
+      : t("portfolio.metrics.changeOn", { dates: [
+        ...moveDates.map(row => moveDates.length > 1 || undatedShare > 0 ? `${calendarDay(row.as_of)} (${share(row.weight_pct)})` : calendarDay(row.as_of)),
+        ...(undatedShare > 0 ? [`— (${share(undatedShare)})`] : [])].join(", ") }),
+    t("portfolio.metrics.changeSynced", { time: dateTime(snapshot.created_at) })].join(" · ");
   const coverage = nativeDisplay ? nativeValuation?.identified_coverage ?? 0 : snapshot?.valuation?.identified_coverage ?? (() => {
     if (!snapshot?.totals.usd) return 0;
     return (snapshot.positions ?? []).reduce((sum, row) => sum + (row.priced ? row.market_value_usd ?? 0 : 0), 0) / snapshot.totals.usd;
@@ -569,11 +582,11 @@ export function Portfolio() {
                 icon={<WalletCards className="h-4 w-4" />}
               />
               <Metric
-                label={t("portfolio.metrics.change")}
+                label={t(movedToday ? "portfolio.metrics.change" : "portfolio.metrics.changeLast")}
                 value={nativeDisplay
                   ? percentagePoints(canonicalDailyChangePct)
                   : dailyChange == null ? "—" : `${dailyChange >= 0 ? "+" : ""}${money(dailyChange, displayCurrency)}`}
-                note={nativeDisplay ? t("portfolio.metrics.changeCanonicalNote") : t("portfolio.metrics.changeNote")}
+                note={nativeDisplay ? moveNote : t("portfolio.metrics.changeNote")}
                 tone={(nativeDisplay ? canonicalDailyChangePct : dailyChange) == null
                   ? undefined
                   : (nativeDisplay ? canonicalDailyChangePct! : dailyChange!) >= 0 ? "positive" : "danger"}

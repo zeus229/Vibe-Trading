@@ -2,6 +2,16 @@
 
 Latest upstream sync: v0.1.21 (2026-12-21, next section). Previous deployed sync: 2026-12-03, upstream v0.1.20 `7ee39fc034287a390dc6e5da4b6095f779660f2b`, fork PR #103, original deployment `a41d8b75b53b8b339aa24fa94919484039900e96` (now rollback; see current production below). Older entries below are historical, not current deployment or pending-work instructions.
 
+## Dated daily change (deployed 2026-12-22)
+
+`daily_change.dated_daily_change` labels a source's aggregated change with the dates its own positions declare. `as_of`
+is set only when every contributing position moved on that date; otherwise it is null and `as_of_dates` gives the weight
+of each one. It is applied on the wire and in the agent context, so stored snapshots are never rewritten and
+percentages never change. The page names the last session, mixed dates, the sync time and, when the source reports
+`session_started: false`, that there has been no trading yet. No market calendar, currency or connector is assumed.
+
+- **Upstreamable:** all of it. The field that reports the change itself comes with the native valuation (see below).
+
 ## Saved rebalance targets (deployed 2026-12-22)
 
 `rebalance_targets.py` keeps one set of target weights per portfolio in `portfolio/rebalance_targets.json` (owner-only,

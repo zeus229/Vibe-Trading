@@ -3429,7 +3429,11 @@
       "coverageNote": "Bewertet {{priced}} · Bargeld {{cash}}",
       "lastComplete": "Letzte vollständige Aktualisierung",
       "excluded": "{{count}} Konten konnten nicht gelesen werden und fehlen in dieser Summe",
-      "changeCanonicalNote": "Kanonische tägliche Portfolioänderung von Asistente Casa"
+      "changeCanonicalNote": "Kanonische tägliche Portfolioänderung von Asistente Casa",
+      "changeLast": "Veränderung der letzten Sitzung",
+      "changeOn": "Bewegung vom {{dates}}",
+      "changePending": "Die Sitzung war noch nicht eröffnet: noch kein Handel",
+      "changeSynced": "synchronisiert {{time}}"
     },
     "allocation": {
       "byAccount": "Aufteilung nach Konto",

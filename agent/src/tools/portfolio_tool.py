@@ -133,7 +133,8 @@ def _build_daily_contributors(context: dict[str, Any]) -> dict[str, Any] | None:
             value = row.get("market_value_native")
             if not isinstance(pct, (int, float)) or not isinstance(value, (int, float)):
                 continue
-            covered.append({"symbol": row.get("symbol"), "pct": float(pct), "value": float(value)})
+            covered.append({"symbol": row.get("symbol"), "pct": float(pct), "value": float(value),
+                            "as_of": row.get("daily_change_as_of")})
 
     total_covered_value = sum(row["value"] for row in covered)
     if total_covered_value <= 0:
@@ -143,6 +144,7 @@ def _build_daily_contributors(context: dict[str, Any]) -> dict[str, Any] | None:
         {
             "symbol": row["symbol"],
             "daily_change_pct": row["pct"],
+            "as_of": row["as_of"],
             "weight_pct": round(row["value"] / total_covered_value * 100.0, 2),
             "contribution_pp": round(row["value"] / total_covered_value * row["pct"], 2),
         }
@@ -222,7 +224,9 @@ class PortfolioSummaryTool(BaseTool):
         "holdings.spot_times dates spot and FX rates independently of snapshot as_of. "
         "Refresh via Web Portfolio. No credentials, names, account or order numbers or paths. "
         "view=compact returns every ARS holding, country/type aggregates and cash from one snapshot. "
-        "Quote daily_change verbatim for today's move. daily_contributors ranks top contributors and movers "
+        "Quote daily_change verbatim. Its as_of dates the move, not the sync: call it today's only on that date; "
+        "null means mixed sessions, see as_of_dates. session_started=false means no trading yet, not 0%. "
+        "daily_contributors ranks top contributors and movers "
         "over all positions: never recompute either. "
         "Native accounts: when cash_semantics is present report settled_cash_ars, unsettled_signed_ars "
         "(negative = purchases awaiting debit) and economic_cash_ars instead of cash_native, which may include "

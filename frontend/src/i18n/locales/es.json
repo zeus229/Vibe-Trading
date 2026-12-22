@@ -3429,7 +3429,11 @@
       "coverageNote": "Valorado {{priced}} · efectivo {{cash}}",
       "lastComplete": "Última actualización completa",
       "excluded": "No se pudieron leer {{count}} cuentas y quedan fuera de este total",
-      "changeCanonicalNote": "Variación diaria canónica de Asistente Casa"
+      "changeCanonicalNote": "Variación diaria canónica de Asistente Casa",
+      "changeLast": "Variación de la última rueda",
+      "changeOn": "Movimiento del {{dates}}",
+      "changePending": "La rueda no había abierto: todavía sin negociación",
+      "changeSynced": "sincronizado {{time}}"
     },
     "allocation": {
       "byAccount": "Distribución por cuenta",

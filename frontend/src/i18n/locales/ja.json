@@ -3429,7 +3429,11 @@
       "coverageNote": "評価済み {{priced}} · 現金 {{cash}}",
       "lastComplete": "最後の完全更新",
       "excluded": "{{count}} 件の口座を読み取れなかったため、この合計から除外しています",
-      "changeCanonicalNote": "Asistente Casa による正規の本日のポートフォリオ変動"
+      "changeCanonicalNote": "Asistente Casa による正規の本日のポートフォリオ変動",
+      "changeLast": "前営業日の変動",
+      "changeOn": "{{dates}} の変動",
+      "changePending": "まだ取引が始まっていません",
+      "changeSynced": "同期 {{time}}"
     },
     "allocation": {
       "byAccount": "口座別の構成",

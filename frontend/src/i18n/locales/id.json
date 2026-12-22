@@ -3429,7 +3429,11 @@
       "coverageNote": "Harga tersedia {{priced}} · kas {{cash}}",
       "lastComplete": "Pembaruan lengkap terakhir",
       "excluded": "{{count}} akun tidak dapat dibaca dan tidak disertakan dalam total ini",
-      "changeCanonicalNote": "Perubahan portofolio harian kanonis dari Asistente Casa"
+      "changeCanonicalNote": "Perubahan portofolio harian kanonis dari Asistente Casa",
+      "changeLast": "Perubahan sesi terakhir",
+      "changeOn": "Pergerakan {{dates}}",
+      "changePending": "Sesi belum dibuka: belum ada perdagangan",
+      "changeSynced": "disinkronkan {{time}}"
     },
     "allocation": {
       "byAccount": "Alokasi berdasarkan akun",
