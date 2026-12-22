@@ -55,9 +55,11 @@ it("offers native holdings by identity and shows weights in their own currency",
   render(<RebalanceProposal snapshot={snapshot} />);
   fireEvent.click(screen.getByText("Allocation proposal"));
   fireEvent.change(await screen.findByLabelText("AAA target (%)"), { target: { value: "50" } });
-  fireEvent.change(screen.getByLabelText("CASH target (%)"), { target: { value: "50" } });
+  fireEvent.change(screen.getByLabelText("Cash target (%)"), { target: { value: "50" } });
   fireEvent.click(screen.getByRole("button", { name: "Calculate proposal" }));
   await screen.findByText("No orders are generated.");
+  expect(screen.getByRole("cell", { name: "Cash" })).toBeVisible();
+  expect(screen.queryByText("CASH")).toBeNull();
   expect(api.getPortfolioNativeAllocation).toHaveBeenCalledWith("native");
   expect(api.proposePortfolioRebalance).toHaveBeenCalledWith("native", { "ISIN:XX0000000001": 0.5, CASH: 0.5 });
   expect(screen.getByText("Current weight")).toBeVisible();

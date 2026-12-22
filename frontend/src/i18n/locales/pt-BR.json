@@ -3352,6 +3352,7 @@
       "riskNote": "Expanda a exposição bruta para ver os pesos sobre o patrimônio sem incluir caixa. O HHI usa pesos absolutos sobre a exposição bruta. O traço indica dados ausentes ou não confirmados.",
       "title": "Comparar contas",
       "note": "Saldos separados. Corretoras em USD e contas simuladas e sombra no último fechamento em moeda base.",
+      "noteNative": "Saldos independentes. Cada conta da corretora aparece na moeda que informa; as simuladas e sombra, no último fechamento na moeda base.",
       "asOf": "Avaliação",
       "exposure": "Investido / patrimônio",
       "pending": "Sem fechamento confirmado",
