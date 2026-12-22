@@ -3429,7 +3429,11 @@
       "coverageNote": "Com preço {{priced}} · caixa {{cash}}",
       "lastComplete": "Última atualização completa",
       "excluded": "As contas {{count}} não puderam ser lidas e estão excluídas deste total",
-      "changeCanonicalNote": "Variação diária canônica do Asistente Casa"
+      "changeCanonicalNote": "Variação diária canônica do Asistente Casa",
+      "changeLast": "Variação do último pregão",
+      "changeOn": "Movimento de {{dates}}",
+      "changePending": "O pregão não havia aberto: ainda sem negociação",
+      "changeSynced": "sincronizado {{time}}"
     },
     "allocation": {
       "byAccount": "Alocação por conta",

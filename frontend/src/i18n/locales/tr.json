@@ -3391,7 +3391,11 @@
       "coverageNote": "Fiyatlandırılmış {{priced}} · nakit {{cash}}",
       "lastComplete": "Son eksiksiz güncelleme",
       "excluded": "{{count}} hesap okunamadığı için bu toplama katılmadı",
-      "changeCanonicalNote": "Asistente Casa'dan kanonik günlük portföy değişimi"
+      "changeCanonicalNote": "Asistente Casa'dan kanonik günlük portföy değişimi",
+      "changeLast": "Son seans değişimi",
+      "changeOn": "{{dates}} hareketi",
+      "changePending": "Seans açılmamıştı: henüz işlem yok",
+      "changeSynced": "eşitleme {{time}}"
     },
     "allocation": {
       "byAccount": "Hesaba göre dağılım",

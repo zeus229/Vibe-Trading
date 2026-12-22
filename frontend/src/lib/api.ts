@@ -246,6 +246,9 @@ export interface PortfolioSnapshot {
     method?: string | null;
     coverage_pct?: number | null;
     trading_date?: string | null;
+    as_of_dates?: Array<{ as_of: string; weight_pct: number }>;
+    undated_weight_pct?: number;
+    session_started?: boolean | null;
   } | null;
   fx: { unavailable_currencies?: string[]; as_of?: string | null; source?: string; usd_cny: number; usd_hkd: number; rates?: Record<string, number>; fetched_at: string; stale: boolean };
   accounts: PortfolioAccount[];

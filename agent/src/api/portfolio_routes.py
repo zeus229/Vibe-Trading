@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field, StrictBool, StrictFloat, StrictInt
 from src.api.security import require_auth, require_settings_write_auth
 from src.portfolio.changes import unavailable_currencies
 from src.portfolio.config import InvalidPortfolioScope
+from src.portfolio.daily_change import dated_daily_change
 from src.portfolio.fx import DISPLAY_RATE_CURRENCIES
 from src.personal.portfolio import can_reconcile_shadow
 from src.portfolio.compatibility import NATIVE_CURRENCY_CONNECTORS, valuation_scope
@@ -218,7 +219,7 @@ def register_portfolio_routes(app: FastAPI) -> None:
                     eligible = False
             visible = {k: v for k, v in row.items() if k != "shadow_scope_proof"}
             accounts.append({**visible, "can_reconcile_shadow": eligible})
-        view = {**snapshot, "accounts": accounts, **valuation_scope(accounts)}
+        view = {**snapshot, "accounts": accounts, "daily_change": dated_daily_change(snapshot), **valuation_scope(accounts)}
         fx = snapshot.get("fx") or {}
         if fx and (unavailable := unavailable_currencies(snapshot)):
             view["fx"] = {**fx, "unavailable_currencies": unavailable}

@@ -647,6 +647,26 @@ describe("Portfolio page", () => {
     }
   });
 
+  it.each([
+    ["today", { as_of_dates: [{ as_of: "TODAY", weight_pct: 100 }], undated_weight_pct: 0, session_started: true }, "Today's asset change", /1\.2\s?%/, /^Move of [^(]+ · synced/],
+    ["a real zero", { pct: 0, as_of_dates: [{ as_of: "TODAY", weight_pct: 100 }], undated_weight_pct: 0, session_started: true }, "Today\'s asset change", /0\.0\s?%/, /^Move of/],
+    ["the last session", { as_of_dates: [{ as_of: "2026-08-07", weight_pct: 100 }], undated_weight_pct: 0 }, "Last session change", /1\.2\s?%/, /^Move of 8\/7\/2026 · synced/],
+    ["mixed dates", { as_of_dates: [{ as_of: "2026-08-07", weight_pct: 90 }, { as_of: "2026-08-06", weight_pct: 6 }], undated_weight_pct: 4 }, "Last session change", /1\.2\s?%/, /8\/7\/2026 \(90%\), 8\/6\/2026 \(6%\), — \(4%\)/],
+    ["no trading yet", { pct: 0, as_of_dates: [{ as_of: "TODAY", weight_pct: 100 }], undated_weight_pct: 0, session_started: false }, "Today's asset change", "—", /had not opened: no trading yet/],
+  ])("dates the native change by its session: %s", async (_name, change, label, value, note) => {
+    const now = new Date();
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    mocked.getPortfolioSettings.mockResolvedValue({ ...portfolioConfiguration,
+      settings: { ...portfolioConfiguration.settings, display_currency: "CLP" } });
+    mocked.getPortfolio.mockResolvedValue({ status: "ok", snapshot: { ...snapshot, display_currency: "CLP",
+      totals: { usd: 0, cny: 0, display: 5000, native_by_currency: { CLP: 5000 } },
+      daily_change: JSON.parse(JSON.stringify({ pct: 1.2, status: "ready", ...change }).replaceAll("TODAY", today)) } });
+    await act(async () => { render(<Portfolio />); });
+    const card = screen.getByText(label).closest("article, section, div.rounded-xl") as HTMLElement;
+    expect(card).toHaveTextContent(value);
+    expect(screen.getByText(note)).toBeInTheDocument();
+  });
+
   it("presents a native value change without an exchange-rate effect", async () => {
     mocked.getPortfolioSettings.mockResolvedValue({ ...portfolioConfiguration,
       settings: { ...portfolioConfiguration.settings, display_currency: "CLP" } });

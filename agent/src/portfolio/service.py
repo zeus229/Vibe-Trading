@@ -20,6 +20,7 @@ from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any, Callable
 
+from src.portfolio.daily_change import dated_daily_change
 from src.portfolio.changes import checked_display_rate, checked_lot, explain_changes, reporting_rate, unavailable_currencies
 from src.portfolio.imports import aware_time
 from src.portfolio.config import (
@@ -1973,7 +1974,7 @@ class PortfolioService:
             "holdings_native": holdings_native,
             # Native (e.g. ARS) rows carry no USD P/L, so ``holdings[].unrealized_pnl_usd`` reads 0 for them.
             # The native unrealized P/L lives here and per position in ``holdings_native``.
-            "daily_change": snapshot.get("daily_change"),
+            "daily_change": dated_daily_change(snapshot),
             **({"contract_positions": contracts} if contracts else {}),
             "risk_xray_args": self._risk_xray_args(snapshot.get("positions", [])),
             "warnings": self._analysis_warnings(snapshot),

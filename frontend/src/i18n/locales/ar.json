@@ -3429,7 +3429,11 @@
       "coverageNote": "مُسعَّر {{priced}} · نقد {{cash}}",
       "lastComplete": "آخر تحديث كامل",
       "excluded": "تعذّرت قراءة {{count}} حسابات، وهي مستثناة من هذا الإجمالي",
-      "changeCanonicalNote": "التغيّر اليومي القياسي للمحفظة من Asistente Casa"
+      "changeCanonicalNote": "التغيّر اليومي القياسي للمحفظة من Asistente Casa",
+      "changeLast": "تغيّر الجلسة الأخيرة",
+      "changeOn": "حركة {{dates}}",
+      "changePending": "لم تُفتتح الجلسة بعد: لا تداول حتى الآن",
+      "changeSynced": "المزامنة {{time}}"
     },
     "allocation": {
       "byAccount": "التوزيع حسب الحساب",

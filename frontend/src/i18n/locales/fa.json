@@ -3429,7 +3429,11 @@
       "coverageNote": "قیمت‌گذاری‌شده {{priced}} · نقدی {{cash}}",
       "lastComplete": "آخرین به‌روزرسانی کامل",
       "excluded": "{{count}} حساب خوانده نشد و از این جمع کنار گذاشته شد",
-      "changeCanonicalNote": "تغییر روزانه استاندارد پرتفوی از Asistente Casa"
+      "changeCanonicalNote": "تغییر روزانه استاندارد پرتفوی از Asistente Casa",
+      "changeLast": "تغییر آخرین جلسه معاملاتی",
+      "changeOn": "حرکت {{dates}}",
+      "changePending": "جلسه هنوز باز نشده بود: معامله‌ای انجام نشده",
+      "changeSynced": "همگام‌سازی {{time}}"
     },
     "allocation": {
       "byAccount": "تخصیص بر اساس حساب",
