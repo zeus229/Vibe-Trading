@@ -1997,7 +1997,8 @@ class PortfolioService:
         try:
             book = native_book(snapshot)
         except ValueError as exc:
-            return {"status": "unavailable", "snapshot_id": snapshot["snapshot_id"], "reason": str(exc)}
+            return {"status": "unavailable", "snapshot_id": snapshot["snapshot_id"], "reason": str(exc),
+                    "reason_code": getattr(exc, "code", None)}
         share = lambda value: float(value / book.total)  # noqa: E731
         classes: dict[str, Decimal] = {"cash": book.cash}
         for item in book.holdings:
@@ -2051,6 +2052,46 @@ class PortfolioService:
             "display_total": view["totals"]["display"],
             "captured_currency": snapshot["display_currency"],
         }
+
+    def _target_scope(self, snapshot_id: str | None):
+        from src.portfolio.native_book import AllocationError
+        from src.portfolio.rebalance_targets import RebalanceTargetStore, portfolio_key
+
+        snapshot = self.latest() if snapshot_id is None else self.snapshot_by_id(snapshot_id)
+        if snapshot is None:
+            raise AllocationError("snapshot", "Portfolio snapshot unavailable. Refresh the portfolio.")
+        return RebalanceTargetStore(self.store.path.with_name("rebalance_targets.json")), portfolio_key(snapshot)
+
+    def rebalance_targets(self, snapshot_id: str | None = None) -> dict[str, Any]:
+        """Return the targets saved for the portfolio of a snapshot, exactly as the owner saved them."""
+        store, portfolio = self._target_scope(snapshot_id)
+        return store.load(portfolio)
+
+    def save_rebalance_targets(self, snapshot_id: str, target_weights: dict[str, Any], *, revision: int) -> dict[str, Any]:
+        """Save targets that produce a valid proposal for ``snapshot_id``. Nothing is ordered or scheduled.
+
+        Explicit zeros are kept, so a holding bought later can be told apart from one the owner set to zero.
+
+        Raises:
+            AllocationError: The weights, the snapshot or an identity are not usable, or newer targets exist.
+        """
+        from src.portfolio.native_book import AllocationError
+
+        store, portfolio = self._target_scope(snapshot_id)
+        proposal = self.rebalance(snapshot_id, target_weights)
+        names = {row["canonical_id"]: str(row.get("symbol") or row["canonical_id"]) for row in proposal["rows"]}
+        weights = {}
+        for key, value in target_weights.items():
+            if not key.startswith("UNRESOLVED:"):
+                weights[key] = float(value)
+            elif float(value) > 0:
+                raise AllocationError("identity", f"{names[key]} has no stable identifier, so its target cannot be saved.")
+        return store.replace(portfolio, weights, {key: names[key] for key in weights}, revision=revision)
+
+    def clear_rebalance_targets(self, snapshot_id: str, *, revision: int) -> dict[str, Any]:
+        """Forget the targets saved for the portfolio of a snapshot."""
+        store, portfolio = self._target_scope(snapshot_id)
+        return store.replace(portfolio, {}, {}, revision=revision)
 
     @staticmethod
     def _risk_xray_symbol(position: dict[str, Any]) -> str | None:

@@ -2,7 +2,18 @@
 
 Latest upstream sync: v0.1.21 (2026-12-21, next section). Previous deployed sync: 2026-12-03, upstream v0.1.20 `7ee39fc034287a390dc6e5da4b6095f779660f2b`, fork PR #103, original deployment `a41d8b75b53b8b339aa24fa94919484039900e96` (now rollback; see current production below). Older entries below are historical, not current deployment or pending-work instructions.
 
-## Connector-recorded portfolio history (candidate, not deployed)
+## Saved rebalance targets (deployed 2026-12-22)
+
+`rebalance_targets.py` keeps one set of target weights per portfolio in `portfolio/rebalance_targets.json` (owner-only,
+covered by the home backup). The portfolio is the sorted set of configured `source_id`s; holdings are the canonical ids
+of the proposal. An `UNRESOLVED:` holding cannot have a saved target. Weights, explicit zeros included, are kept as
+saved: a bought or sold holding is named on the page and nothing is redistributed. Writes need the settings permission
+and the revision the client last read; an older one gets 409. Known causes carry an `allocation_*` code that the page
+translates. Nothing is ordered, scheduled or exposed to the agent.
+
+- **Upstreamable:** all of it; it depends on no connector or currency.
+
+## Connector-recorded portfolio history (deployed 2026-12-22)
 
 A local connector can declare `portfolio_history.read` and implement `get_portfolio_history()`. It returns
 `portfolio_history.v1`: dated end-of-day values in the account's native currency, optional converted values that
@@ -16,7 +27,7 @@ Vibe's snapshots. Connectors without the capability are never called.
 - **Fork only:** the Asistente Casa connector implements it from its stored daily closes.
 - **Deploy order:** Vibe first. A manifest that declares the capability is rejected by older Vibe versions.
 
-## Native-currency allocation and rebalance (candidate, not deployed)
+## Native-currency allocation and rebalance (deployed 2026-12-22)
 
 When every account in a snapshot reports `native_currency`, `PortfolioService.rebalance` uses
 `propose_native_rebalance` instead of converting to USD. `native_book.native_book` accepts the snapshot only if it is
@@ -30,7 +41,7 @@ unchanged.
 
 - **Upstreamable:** all of it; tests use ARS and CLP with made-up holdings.
 
-## Native-currency value change and account comparison (candidate, not deployed)
+## Native-currency value change and account comparison (deployed 2026-12-22)
 
 `explain_changes` translates through USD rates, so native snapshots used to return `missing_fx`.
 `native_changes.explain_native_changes` builds the same report for two native snapshots in their own currency:

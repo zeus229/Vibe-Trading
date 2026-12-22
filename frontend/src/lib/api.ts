@@ -312,11 +312,19 @@ export interface RebalanceProposal {
   valuation_basis?: "native";
   rows: Array<{ canonical_id: string; current_value: number; target_value: number; change_value: number;
     current_weight?: number; target_weight?: number; drift?: number; symbol?: string; asset_class?: string | null }>;
+  limitation_codes?: string[];
   limitations?: string[];
 }
 
 /** Weights of a snapshot valued in one native currency (``GET /api/portfolio/native-allocation``). */
-export type NativeAllocation = { status: "unavailable"; reason: string } | {
+export interface SavedTargets {
+  revision: number;
+  updated_at: string | null;
+  target_weights: Record<string, number>;
+  symbols: Record<string, string>;
+}
+
+export type NativeAllocation = { status: "unavailable"; reason: string; reason_code?: string | null } | {
   status: "ok";
   snapshot_id: string;
   currency: string;
@@ -1142,6 +1150,12 @@ export const api = {
     request<{ status: string; import: { id: string } }>("/api/portfolio/imports/extraetf", { method: "POST", body: JSON.stringify(payload) }),
   proposePortfolioRebalance: (snapshotId: string, targetWeights: Record<string, number>) =>
     request<{ status: string; proposal: RebalanceProposal }>("/api/portfolio/rebalance", { method: "POST", body: JSON.stringify({ snapshot_id: snapshotId, target_weights: targetWeights }) }),
+  getRebalanceTargets: (snapshotId: string) =>
+    request<{ status: string; targets: SavedTargets }>(`/api/portfolio/rebalance/targets?snapshot_id=${encodeURIComponent(snapshotId)}`),
+  saveRebalanceTargets: (snapshotId: string, targetWeights: Record<string, number>, revision: number) =>
+    request<{ status: string; targets: SavedTargets }>("/api/portfolio/rebalance/targets", { method: "PUT", body: JSON.stringify({ snapshot_id: snapshotId, target_weights: targetWeights, revision }) }),
+  clearRebalanceTargets: (snapshotId: string, revision: number) =>
+    request<{ status: string; targets: SavedTargets }>(`/api/portfolio/rebalance/targets?snapshot_id=${encodeURIComponent(snapshotId)}&revision=${revision}`, { method: "DELETE" }),
   getPortfolioHistory: (limit = 180) =>
     request<{ status: string; history: PortfolioHistoryPoint[] }>(`/api/portfolio/history?limit=${encodeURIComponent(String(limit))}`),
   getPortfolioNativeAllocation: (snapshotId: string) =>

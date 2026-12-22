@@ -8,6 +8,7 @@ from typing import Any
 
 from src.portfolio.changes import checked_display_rate, checked_lot
 from src.portfolio.imports import aware_time
+from src.portfolio.native_book import AllocationError
 
 
 def _amount(value: Any) -> Decimal:
@@ -63,7 +64,7 @@ def _targets(target_weights: Any, current: dict[str, Decimal]) -> dict[str, Deci
             raise ValueError("target weights must be finite fractions between 0 and 1") from exc
         target[key] = weight
     if abs(sum(target.values()) - Decimal(1)) > Decimal("0.00000001"):
-        raise ValueError("target weights must sum to 1")
+        raise AllocationError("sum", "target weights must sum to 1")
     return target
 
 
@@ -110,14 +111,18 @@ def propose_native_rebalance(snapshot: dict[str, Any], target_weights: dict[str,
         item = details.get(row["canonical_id"])
         row.update(symbol=item.symbol if item else "CASH", name=item.name if item else None,
                    asset_type=item.asset_type if item else "cash", asset_class=item.asset_class if item else "cash")
+    codes = ["no_orders", "native_units"]
     limitations = ["No orders, quantities, taxes, fees or execution prices are generated.",
                    f"Values are in {book.currency} as reported by each source; no exchange rate is applied."]
     if book.cash_detail is not None and book.cash_detail["pending"] != 0:
+        codes.append("pending_cash")
         limitations.append("Cash includes pending settlements as reported by the source (settled plus signed pending).")
     return {
         "mode": "proposal_only", "valuation_basis": "native", "snapshot_id": snapshot["snapshot_id"],
         "created_at": snapshot["created_at"], "currency": book.currency, "fx_as_of": None, "rows": rows,
         "cash_detail": {key: float(value) for key, value in book.cash_detail.items()} if book.cash_detail else None,
+        # Codes name the first limitations, in order, so the page can translate them.
+        "limitation_codes": codes,
         "limitations": limitations + snapshot.get("warnings", []),
     }
 

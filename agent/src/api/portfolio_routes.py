@@ -20,6 +20,7 @@ from src.portfolio.config import InvalidPortfolioScope
 from src.portfolio.fx import DISPLAY_RATE_CURRENCIES
 from src.personal.portfolio import can_reconcile_shadow
 from src.portfolio.compatibility import NATIVE_CURRENCY_CONNECTORS, valuation_scope
+from src.portfolio.native_book import AllocationError
 from src.portfolio.service import PortfolioService
 from src.portfolio.store import RefreshInProgress
 from src.trading.connections import DuplicateConnectionId
@@ -98,6 +99,10 @@ class ExtraEtfImportRequest(BaseModel):
 class RebalanceRequest(BaseModel):
     snapshot_id: str
     target_weights: dict[str, StrictFloat | StrictInt] = Field(max_length=20001)
+
+
+class SaveTargetsRequest(RebalanceRequest):
+    revision: StrictInt = Field(ge=0)
 
 
 def _set_refresh_progress(source_id: str, status: str, error: str | None) -> None:
@@ -357,12 +362,34 @@ def register_portfolio_routes(app: FastAPI) -> None:
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    @app.post("/api/portfolio/rebalance", dependencies=[Depends(require_auth)])
-    def portfolio_rebalance(payload: RebalanceRequest):
+    def allocation(run):
         try:
-            return {"status": "ok", "proposal": service().rebalance(payload.snapshot_id, payload.target_weights)}
+            return run()
+        except AllocationError as exc:
+            raise HTTPException(status_code=409 if exc.code == "changed" else 400,
+                                detail={"code": f"allocation_{exc.code}", "message": str(exc)}) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/portfolio/rebalance", dependencies=[Depends(require_auth)])
+    def portfolio_rebalance(payload: RebalanceRequest):
+        return {"status": "ok", "proposal": allocation(
+            lambda: service().rebalance(payload.snapshot_id, payload.target_weights))}
+
+    @app.get("/api/portfolio/rebalance/targets", dependencies=[Depends(require_auth)])
+    def portfolio_targets(response: Response, snapshot_id: str | None = Query(None, max_length=64)):
+        response.headers["Cache-Control"] = "private, no-store"
+        return {"status": "ok", "targets": allocation(lambda: service().rebalance_targets(snapshot_id))}
+
+    @app.put("/api/portfolio/rebalance/targets", dependencies=[Depends(require_settings_write_auth)])
+    def save_portfolio_targets(payload: SaveTargetsRequest):
+        return {"status": "ok", "targets": allocation(lambda: service().save_rebalance_targets(
+            payload.snapshot_id, payload.target_weights, revision=payload.revision))}
+
+    @app.delete("/api/portfolio/rebalance/targets", dependencies=[Depends(require_settings_write_auth)])
+    def clear_portfolio_targets(snapshot_id: str = Query(max_length=64), revision: int = Query(ge=0)):
+        return {"status": "ok", "targets": allocation(
+            lambda: service().clear_rebalance_targets(snapshot_id, revision=revision))}
 
     @app.get("/api/portfolio/history", dependencies=[Depends(require_auth)])
     def portfolio_history(response: Response, limit: int = Query(180, ge=1, le=2000)):

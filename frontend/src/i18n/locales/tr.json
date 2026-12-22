@@ -3619,7 +3619,29 @@
       "native": "Her kaynağın bildirdiği şekilde {{currency}} cinsinden değerler, döviz kuru uygulanmaz. Mevcut dağılım:",
       "cash": "Nakit",
       "currentWeight": "Mevcut ağırlık",
-      "targetWeight": "Hedef ağırlık"
+      "targetWeight": "Hedef ağırlık",
+      "save": "Hedefleri kaydet",
+      "clear": "Kayıtlı hedefleri sil",
+      "saved": "Hedefler kaydedildi: {{time}}.",
+      "sold": "Kayıtlı olup artık portföyde olmayan hedefler: {{symbols}}. Hesaplamadan önce paylarını dağıtın.",
+      "added": "Kayıtlı hedefi olmayan varlıklar: {{symbols}}. Siz belirleyene kadar %0 sayılır.",
+      "errors": {
+        "snapshot": "Portföy verisi yok, eksik veya güncel değil. Portföyü yenileyin.",
+        "currency": "Hesaplar farklı veya çevrilmiş para birimleri kullanıyor ve birleştirilemiyor.",
+        "reconcile": "Bir hesap, varlıkları ve nakdiyle uyuşmuyor. Portföyü yenileyin.",
+        "unpriced": "Fiyatı veya sınıfı olmayan bir varlık var.",
+        "negative": "Nakit, net varlık veya pozisyonlar negatif. Borçları ve bekleyen takasları kontrol edin.",
+        "classification": "İki kaynak aynı enstrümanı farklı sınıflandırıyor.",
+        "sum": "Hedeflerin toplamı %100 olmalıdır.",
+        "changed": "Kayıtlı hedefleri başka bir oturum değiştirdi. Kaydetmeden önce sayfayı yenileyin.",
+        "unreadable": "Kayıtlı hedefler dosyası okunamıyor. Dosya değiştirilmedi.",
+        "identity": "Bir hesabın veya varlığın kalıcı kimliği yok; bu yüzden hedefi kaydedilemez."
+      },
+      "limits": {
+        "no_orders": "Emir, adet, vergi, komisyon veya gerçekleşme fiyatı üretilmez.",
+        "native_units": "Değerler, her kaynağın bildirdiği şekilde {{currency}} cinsindendir; döviz kuru uygulanmaz.",
+        "pending_cash": "Nakit, kaynağın bildirdiği bekleyen takasları içerir."
+      }
     },
     "navAsOf": "Birim net varlık değeri tarihi {{time}}",
     "quoteAsOf": "{{time}} itibarıyla fiyat"
