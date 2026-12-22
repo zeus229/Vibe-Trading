@@ -7,9 +7,13 @@ import i18n from "@/i18n";
 
 vi.mock("@/lib/api", async () => {
   const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
-  return { ...actual, api: { ...actual.api, importExtraEtf: vi.fn(), proposePortfolioRebalance: vi.fn(), getPortfolioNativeAllocation: vi.fn() } };
+  return { ...actual, api: { ...actual.api, importExtraEtf: vi.fn(), proposePortfolioRebalance: vi.fn(), getPortfolioNativeAllocation: vi.fn(), getRebalanceTargets: vi.fn(), saveRebalanceTargets: vi.fn(), clearRebalanceTargets: vi.fn() } };
 });
-beforeEach(async () => { vi.clearAllMocks(); await i18n.changeLanguage("en"); });
+const unsaved = { revision: 0, updated_at: null, target_weights: {}, symbols: {} };
+beforeEach(async () => {
+  vi.clearAllMocks(); await i18n.changeLanguage("en");
+  vi.mocked(api.getRebalanceTargets).mockResolvedValue({ status: "ok", targets: unsaved });
+});
 
 it("imports with the file's mtime and user-confirmed count and freshness", async () => {
   vi.mocked(api.importExtraEtf).mockResolvedValue({ status: "ok", import: { id: "extraetf-a" } });
@@ -73,4 +77,31 @@ it("explains a native snapshot that cannot be analyzed and disables the proposal
   fireEvent.click(screen.getByText("Allocation proposal"));
   expect(await screen.findByRole("alert")).toHaveTextContent("identified and priced");
   await waitFor(() => expect(screen.getByRole("button", { name: "Calculate proposal" })).toBeDisabled());
+});
+
+it("restores saved targets, names those no longer held, and saves with the revision it read", async () => {
+  const snapshot = { snapshot_id: "native", display_currency: "CLP", complete: true, combined_holdings: [],
+    totals: { usd: 0, cny: 0, native_by_currency: { CLP: 1000 } } } as unknown as PortfolioSnapshot;
+  vi.mocked(api.getPortfolioNativeAllocation).mockResolvedValue({ status: "ok", snapshot_id: "native", currency: "CLP",
+    total: 1000, cash: 250, cash_weight: 0.25, accounts: [], asset_classes: [],
+    holdings: [{ canonical_id: "ISIN:XX0000000001", symbol: "AAA", asset_class: "EQUITY", value: 750, weight: 0.75 }] });
+  vi.mocked(api.getRebalanceTargets).mockResolvedValue({ status: "ok", targets: { revision: 3, updated_at: "2026-12-01T12:00:00Z",
+    target_weights: { "ISIN:XX0000000001": 0.07, "ISIN:SOLD": 0.93 }, symbols: { "ISIN:XX0000000001": "AAA", "ISIN:SOLD": "OLD" } } });
+  vi.mocked(api.saveRebalanceTargets).mockResolvedValue({ status: "ok", targets: { revision: 4, updated_at: "2026-12-02T12:00:00Z",
+    target_weights: { "ISIN:XX0000000001": 0.07, CASH: 0.93 }, symbols: {} } });
+  vi.mocked(api.clearRebalanceTargets).mockResolvedValue({ status: "ok", targets: { ...unsaved, revision: 5 } });
+  render(<RebalanceProposal snapshot={snapshot} />);
+  fireEvent.click(screen.getByText("Allocation proposal"));
+  expect(await screen.findByLabelText("AAA target (%)")).toHaveValue(7);
+  expect(screen.getByRole("note")).toHaveTextContent("OLD");
+  fireEvent.change(screen.getByLabelText("Cash target (%)"), { target: { value: "93" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save targets" }));
+  await waitFor(() => expect(screen.queryByRole("note")).toBeNull());
+  const [id, weights, revision] = vi.mocked(api.saveRebalanceTargets).mock.calls[0];
+  expect([id, revision, Object.keys(weights)]).toEqual(["native", 3, ["ISIN:XX0000000001", "CASH"]]);
+  expect(weights.CASH).toBeCloseTo(0.93);
+  expect(api.proposePortfolioRebalance).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Clear saved targets" }));
+  await waitFor(() => expect(screen.getByLabelText("AAA target (%)")).toHaveValue(null));
+  expect(api.clearRebalanceTargets).toHaveBeenCalledWith(4);
 });

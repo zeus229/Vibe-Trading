@@ -3657,7 +3657,11 @@
       "native": "Valores en {{currency}} tal como los informa cada fuente, sin tipo de cambio. Exposición actual:",
       "cash": "Efectivo",
       "currentWeight": "Peso actual",
-      "targetWeight": "Peso objetivo"
+      "targetWeight": "Peso objetivo",
+      "save": "Guardar objetivos",
+      "clear": "Borrar los guardados",
+      "saved": "Objetivos guardados el {{time}}.",
+      "sold": "Objetivos guardados que ya no están en cartera: {{symbols}}. Reparta su porcentaje antes de calcular."
     },
     "navAsOf": "Valor liquidativo al {{time}}",
     "quoteAsOf": "Cotización a {{time}}"

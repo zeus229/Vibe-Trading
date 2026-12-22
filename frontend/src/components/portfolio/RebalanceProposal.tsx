@@ -1,10 +1,15 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { api, type NativeAllocation, type PortfolioSnapshot, type RebalanceProposal as Proposal } from "@/lib/api";
+import { api, type NativeAllocation, type PortfolioSnapshot, type RebalanceProposal as Proposal, type SavedTargets } from "@/lib/api";
 
 /** A snapshot whose sources report only their own currency has no USD holdings to combine. */
 function isNative(snapshot: PortfolioSnapshot) {
   return !snapshot.combined_holdings?.length && Object.keys(snapshot.totals?.native_by_currency ?? {}).length > 0;
+}
+
+/** Saved fractions as editable percentages, without binary noise such as 7.000000000000001. */
+function percentages(saved: SavedTargets) {
+  return Object.fromEntries(Object.entries(saved.target_weights).map(([id, weight]) => [id, String(Number((weight * 100).toFixed(8)))]));
 }
 
 /** Value-only drift analysis against the exact snapshot shown to the user. */
@@ -15,8 +20,22 @@ export function RebalanceProposal({ snapshot }: { snapshot: PortfolioSnapshot })
   const [allocation, setAllocation] = useState<NativeAllocation | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState<SavedTargets | null>(null);
   const native = isNative(snapshot);
-  useEffect(() => { setTargets({}); setProposal(null); setError(""); setAllocation(null); }, [snapshot.snapshot_id]);
+  useEffect(() => {
+    setTargets({}); setProposal(null); setError(""); setAllocation(null); setSaved(null);
+    let live = true;
+    api.getRebalanceTargets().then(
+      ({ targets: stored }) => {
+        if (!live) return;
+        setSaved(stored);
+        // Never replace what the user already typed while this was loading.
+        setTargets((typed) => Object.keys(typed).length ? typed : percentages(stored));
+      },
+      (cause) => { if (live) setError(cause instanceof Error ? cause.message : String(cause)); },
+    );
+    return () => { live = false; };
+  }, [snapshot.snapshot_id]);
   useEffect(() => {
     if (!native) return;
     let live = true;
@@ -37,6 +56,16 @@ export function RebalanceProposal({ snapshot }: { snapshot: PortfolioSnapshot })
   const money = (value: number) => new Intl.NumberFormat(i18n.language, { style: "currency", currency, maximumFractionDigits: 2 }).format(value);
   const percent = (value: number | undefined) => value == null ? "—" : new Intl.NumberFormat(i18n.language, { style: "percent", maximumFractionDigits: 2 }).format(value);
   const ready = !native || allocation?.status === "ok";
+  const weights = () => Object.fromEntries(ids.map((id) => [id, Number(targets[id] || 0) / 100]));
+  const sold = saved && ready ? Object.keys(saved.target_weights).filter((id) => !ids.includes(id)) : [];
+  const store = async (write: () => Promise<{ targets: SavedTargets }>) => {
+    setBusy(true); setError("");
+    try {
+      const { targets: stored } = await write();
+      setSaved(stored); setTargets(percentages(stored)); setProposal(null);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+    finally { setBusy(false); }
+  };
   return <details className="rounded-xl border bg-card p-5">
     <summary className="cursor-pointer font-semibold">{t("portfolio.rebalance.title")}</summary>
     <p className="my-3 text-sm text-muted-foreground">{t("portfolio.rebalance.hint")}</p>
@@ -48,7 +77,7 @@ export function RebalanceProposal({ snapshot }: { snapshot: PortfolioSnapshot })
     <form onSubmit={async (event) => {
       event.preventDefault(); setBusy(true); setError(""); setProposal(null);
       try {
-        const response = await api.proposePortfolioRebalance(snapshot.snapshot_id, Object.fromEntries(ids.map((id) => [id, Number(targets[id] || 0) / 100])));
+        const response = await api.proposePortfolioRebalance(snapshot.snapshot_id, weights());
         setProposal(response.proposal);
       } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
       finally { setBusy(false); }
@@ -58,7 +87,13 @@ export function RebalanceProposal({ snapshot }: { snapshot: PortfolioSnapshot })
           : native && id === "CASH" ? <>{cashName}{allocation?.status === "ok" && <span className="text-xs text-muted-foreground"> · {percent(allocation.cash_weight)}</span>}</> : id}</span>
         <input aria-label={t("portfolio.rebalance.target", { id: native ? nativeName(id) : id })} type="number" min="0" max="100" step="any" value={targets[id] ?? ""} disabled={busy || !ready} onChange={(event) => { setTargets({ ...targets, [id]: event.target.value }); setProposal(null); }} className="w-24 rounded border bg-background p-2" placeholder="0 %" /></label>)}</div>
       <button disabled={busy || !snapshot.complete || !ready || (!native && !snapshot.combined_holdings)} className="my-3 rounded-md border px-4 py-2 text-sm disabled:opacity-50">{t("portfolio.rebalance.generate")}</button>
+      {saved && <>
+        <button type="button" disabled={busy || !snapshot.complete || !ready} onClick={() => store(() => api.saveRebalanceTargets(snapshot.snapshot_id, weights(), saved.revision))} className="mx-2 my-3 rounded-md border px-4 py-2 text-sm disabled:opacity-50">{t("portfolio.rebalance.save")}</button>
+        {Object.keys(saved.target_weights).length > 0 && <button type="button" disabled={busy} onClick={() => store(() => api.clearRebalanceTargets(saved.revision))} className="my-3 rounded-md px-4 py-2 text-sm text-muted-foreground underline disabled:opacity-50">{t("portfolio.rebalance.clear")}</button>}
+      </>}
     </form>
+    {saved?.updated_at && Object.keys(saved.target_weights).length > 0 && <p className="text-xs text-muted-foreground">{t("portfolio.rebalance.saved", { time: new Date(saved.updated_at).toLocaleString(i18n.language) })}</p>}
+    {sold.length > 0 && <p role="note" className="text-sm">{t("portfolio.rebalance.sold", { symbols: sold.map((id) => saved?.symbols[id] ?? id).join(", ") })}</p>}
     {error && <p role="alert" className="text-sm text-danger">{error}</p>}
     {proposal && <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr><th className="text-start">{t("portfolio.holdings.colSymbol")}</th>{proposal.valuation_basis === "native" && <><th>{t("portfolio.rebalance.currentWeight")}</th><th>{t("portfolio.rebalance.targetWeight")}</th></>}<th>{t("portfolio.rebalance.current")}</th><th>{t("portfolio.rebalance.targetValue")}</th><th>{t("portfolio.rebalance.change")}</th></tr></thead><tbody>{proposal.rows.map((row) => <tr key={row.canonical_id}><td className="py-2" dir="ltr">{proposal.valuation_basis === "native" ? nativeName(row.canonical_id, row.symbol) : row.canonical_id}</td>{proposal.valuation_basis === "native" && <><td className="text-center">{percent(row.current_weight)}</td><td className="text-center">{percent(row.target_weight)}</td></>}<td className="text-center">{money(row.current_value)}</td><td className="text-center">{money(row.target_value)}</td><td className="text-center">{money(row.change_value)}</td></tr>)}</tbody></table>
       {proposal.valuation_basis === "native" ? <ul className="mt-2 list-disc ps-5 text-xs text-muted-foreground">{proposal.limitations?.map((text) => <li key={text}>{text}</li>)}</ul>

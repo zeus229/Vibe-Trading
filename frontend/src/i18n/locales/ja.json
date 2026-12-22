@@ -3657,7 +3657,11 @@
       "native": "各ソースが報告した {{currency}} 建ての値で、為替レートは使いません。現在のエクスポージャー：",
       "cash": "現金",
       "currentWeight": "現在のウェイト",
-      "targetWeight": "目標ウェイト"
+      "targetWeight": "目標ウェイト",
+      "save": "目標を保存",
+      "clear": "保存した目標を消去",
+      "saved": "目標の保存日時：{{time}}",
+      "sold": "保存済みで保有していない銘柄：{{symbols}}。計算前にその割合を配分し直してください。"
     },
     "navAsOf": "基準価額の時点 {{time}}",
     "quoteAsOf": "{{time}} 時点の価格"

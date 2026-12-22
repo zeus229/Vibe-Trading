@@ -3657,7 +3657,11 @@
       "native": "각 소스가 보고한 {{currency}} 금액이며 환율은 적용하지 않습니다. 현재 노출:",
       "cash": "현금",
       "currentWeight": "현재 비중",
-      "targetWeight": "목표 비중"
+      "targetWeight": "목표 비중",
+      "save": "목표 저장",
+      "clear": "저장된 목표 지우기",
+      "saved": "목표 저장 시각: {{time}}",
+      "sold": "저장되었지만 더 이상 보유하지 않는 목표: {{symbols}}. 계산 전에 해당 비중을 다시 배분하세요."
     },
     "navAsOf": "기준가 시점 {{time}}",
     "quoteAsOf": "{{time}} 기준 시세"

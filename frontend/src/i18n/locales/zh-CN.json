@@ -3657,7 +3657,11 @@
       "native": "各来源报告的 {{currency}} 数值，不使用汇率。当前敞口：",
       "cash": "现金",
       "currentWeight": "当前权重",
-      "targetWeight": "目标权重"
+      "targetWeight": "目标权重",
+      "save": "保存目标",
+      "clear": "清除已保存的目标",
+      "saved": "目标保存于 {{time}}。",
+      "sold": "已保存但不再持有的目标：{{symbols}}。计算前请重新分配其比例。"
     },
     "navAsOf": "单位净值时间 {{time}}",
     "quoteAsOf": "报价时间：{{time}}"

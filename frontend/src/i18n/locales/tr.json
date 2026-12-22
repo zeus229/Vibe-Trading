@@ -3619,7 +3619,11 @@
       "native": "Her kaynağın bildirdiği şekilde {{currency}} cinsinden değerler, döviz kuru uygulanmaz. Mevcut dağılım:",
       "cash": "Nakit",
       "currentWeight": "Mevcut ağırlık",
-      "targetWeight": "Hedef ağırlık"
+      "targetWeight": "Hedef ağırlık",
+      "save": "Hedefleri kaydet",
+      "clear": "Kayıtlı hedefleri sil",
+      "saved": "Hedefler kaydedildi: {{time}}.",
+      "sold": "Kayıtlı olup artık portföyde olmayan hedefler: {{symbols}}. Hesaplamadan önce paylarını dağıtın."
     },
     "navAsOf": "Birim net varlık değeri tarihi {{time}}",
     "quoteAsOf": "{{time}} itibarıyla fiyat"

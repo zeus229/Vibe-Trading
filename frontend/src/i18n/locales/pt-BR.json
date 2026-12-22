@@ -3657,7 +3657,11 @@
       "native": "Valores em {{currency}} conforme informados por cada fonte, sem taxa de câmbio. Exposição atual:",
       "cash": "Caixa",
       "currentWeight": "Peso atual",
-      "targetWeight": "Peso-alvo"
+      "targetWeight": "Peso-alvo",
+      "save": "Salvar metas",
+      "clear": "Apagar metas salvas",
+      "saved": "Metas salvas em {{time}}.",
+      "sold": "Metas salvas que não estão mais na carteira: {{symbols}}. Redistribua a porcentagem antes de calcular."
     },
     "navAsOf": "Valor da cota em {{time}}",
     "quoteAsOf": "Cotação em {{time}}"

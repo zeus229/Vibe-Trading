@@ -2052,6 +2052,31 @@ class PortfolioService:
             "captured_currency": snapshot["display_currency"],
         }
 
+    def _target_store(self):
+        from src.portfolio.rebalance_targets import RebalanceTargetStore
+
+        return RebalanceTargetStore(self.store.path.with_name("rebalance_targets.json"))
+
+    def rebalance_targets(self) -> dict[str, Any]:
+        """Return the owner's saved allocation targets, without checking them against holdings."""
+        return self._target_store().load()
+
+    def save_rebalance_targets(self, snapshot_id: str, target_weights: dict[str, Any], *, revision: int) -> dict[str, Any]:
+        """Save targets that produce a valid proposal for ``snapshot_id``. Nothing is ordered or scheduled.
+
+        Raises:
+            ValueError: The weights or the snapshot do not pass the proposal checks.
+            TargetsChanged: Another session saved newer targets.
+        """
+        proposal = self.rebalance(snapshot_id, target_weights)
+        names = {row["canonical_id"]: str(row.get("symbol") or row["canonical_id"]) for row in proposal["rows"]}
+        weights = {key: float(value) for key, value in target_weights.items() if float(value) > 0}
+        return self._target_store().replace(weights, {key: names[key] for key in weights}, revision=revision)
+
+    def clear_rebalance_targets(self, *, revision: int) -> dict[str, Any]:
+        """Forget the saved targets."""
+        return self._target_store().replace({}, {}, revision=revision)
+
     @staticmethod
     def _risk_xray_symbol(position: dict[str, Any]) -> str | None:
         """Map one held position onto a symbol the market-data loaders accept.

@@ -3657,7 +3657,11 @@
       "native": "Values in {{currency}} as reported by each source; no exchange rate. Current exposure:",
       "cash": "Cash",
       "currentWeight": "Current weight",
-      "targetWeight": "Target weight"
+      "targetWeight": "Target weight",
+      "save": "Save targets",
+      "clear": "Clear saved targets",
+      "saved": "Targets saved {{time}}.",
+      "sold": "Saved targets no longer held: {{symbols}}. Distribute their share before calculating."
     },
     "navAsOf": "NAV as of {{time}}",
     "quoteAsOf": "Quote as of {{time}}"

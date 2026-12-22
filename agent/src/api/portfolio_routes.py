@@ -100,6 +100,10 @@ class RebalanceRequest(BaseModel):
     target_weights: dict[str, StrictFloat | StrictInt] = Field(max_length=20001)
 
 
+class SaveTargetsRequest(RebalanceRequest):
+    revision: StrictInt = Field(ge=0)
+
+
 def _set_refresh_progress(source_id: str, status: str, error: str | None) -> None:
     """Record one source's live refresh state for the polling endpoint.
 
@@ -363,6 +367,30 @@ def register_portfolio_routes(app: FastAPI) -> None:
             return {"status": "ok", "proposal": service().rebalance(payload.snapshot_id, payload.target_weights)}
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    def write_targets(write):
+        from src.portfolio.rebalance_targets import TargetsChanged
+
+        try:
+            return {"status": "ok", "targets": write()}
+        except TargetsChanged as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/portfolio/rebalance/targets", dependencies=[Depends(require_auth)])
+    def portfolio_targets(response: Response):
+        response.headers["Cache-Control"] = "private, no-store"
+        return write_targets(service().rebalance_targets)
+
+    @app.put("/api/portfolio/rebalance/targets", dependencies=[Depends(require_settings_write_auth)])
+    def save_portfolio_targets(payload: SaveTargetsRequest):
+        return write_targets(lambda: service().save_rebalance_targets(
+            payload.snapshot_id, payload.target_weights, revision=payload.revision))
+
+    @app.delete("/api/portfolio/rebalance/targets", dependencies=[Depends(require_settings_write_auth)])
+    def clear_portfolio_targets(revision: int = Query(ge=0)):
+        return write_targets(lambda: service().clear_rebalance_targets(revision=revision))
 
     @app.get("/api/portfolio/history", dependencies=[Depends(require_auth)])
     def portfolio_history(response: Response, limit: int = Query(180, ge=1, le=2000)):

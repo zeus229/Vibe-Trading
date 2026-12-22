@@ -3657,7 +3657,11 @@
       "native": "Nilai dalam {{currency}} sebagaimana dilaporkan setiap sumber, tanpa kurs. Eksposur saat ini:",
       "cash": "Kas",
       "currentWeight": "Bobot saat ini",
-      "targetWeight": "Bobot target"
+      "targetWeight": "Bobot target",
+      "save": "Simpan target",
+      "clear": "Hapus target tersimpan",
+      "saved": "Target disimpan {{time}}.",
+      "sold": "Target tersimpan yang tidak lagi dimiliki: {{symbols}}. Bagikan porsinya sebelum menghitung."
     },
     "navAsOf": "NAB per unit pada {{time}}",
     "quoteAsOf": "Harga per {{time}}"
