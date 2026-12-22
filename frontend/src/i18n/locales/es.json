@@ -3661,7 +3661,25 @@
       "save": "Guardar objetivos",
       "clear": "Borrar los guardados",
       "saved": "Objetivos guardados el {{time}}.",
-      "sold": "Objetivos guardados que ya no están en cartera: {{symbols}}. Reparta su porcentaje antes de calcular."
+      "sold": "Objetivos guardados que ya no están en cartera: {{symbols}}. Reparta su porcentaje antes de calcular.",
+      "added": "Posiciones sin objetivo guardado: {{symbols}}. Cuentan como 0 % hasta que asigne uno.",
+      "errors": {
+        "snapshot": "La lectura de la cartera falta, está incompleta o vencida. Actualice la cartera.",
+        "currency": "Las cuentas usan monedas distintas o convertidas y no se pueden combinar.",
+        "reconcile": "Una cuenta no concilia con sus posiciones y su efectivo. Actualice la cartera.",
+        "unpriced": "Hay una posición sin precio o sin clasificación.",
+        "negative": "Hay efectivo, patrimonio o posiciones negativas. Revise deudas y liquidaciones pendientes.",
+        "classification": "Dos fuentes clasifican el mismo instrumento de manera distinta.",
+        "sum": "Los objetivos deben sumar 100 %.",
+        "changed": "Otra sesión cambió los objetivos guardados. Recargue la página antes de guardar.",
+        "unreadable": "No se puede leer el archivo de objetivos guardados. Se dejó sin cambios.",
+        "identity": "Una cuenta o posición no tiene un identificador estable, por lo que no se puede guardar su objetivo."
+      },
+      "limits": {
+        "no_orders": "No se generan órdenes, cantidades, impuestos, comisiones ni precios de ejecución.",
+        "native_units": "Los valores están en {{currency}}, tal como los informa cada fuente, sin tipo de cambio.",
+        "pending_cash": "El efectivo incluye liquidaciones pendientes, tal como las informa la fuente."
+      }
     },
     "navAsOf": "Valor liquidativo al {{time}}",
     "quoteAsOf": "Cotización a {{time}}"

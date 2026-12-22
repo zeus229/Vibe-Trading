@@ -3661,7 +3661,25 @@
       "save": "Ziele speichern",
       "clear": "Gespeicherte Ziele löschen",
       "saved": "Ziele gespeichert: {{time}}.",
-      "sold": "Gespeicherte Ziele ohne Bestand: {{symbols}}. Verteilen Sie deren Anteil vor der Berechnung."
+      "sold": "Gespeicherte Ziele ohne Bestand: {{symbols}}. Verteilen Sie deren Anteil vor der Berechnung.",
+      "added": "Bestände ohne gespeichertes Ziel: {{symbols}}. Sie zählen als 0 %, bis Sie eines festlegen.",
+      "errors": {
+        "snapshot": "Die Portfoliodaten fehlen, sind unvollständig oder veraltet. Aktualisieren Sie das Portfolio.",
+        "currency": "Die Konten verwenden verschiedene oder umgerechnete Währungen und lassen sich nicht zusammenfassen.",
+        "reconcile": "Ein Konto stimmt nicht mit seinen Beständen und Barmitteln überein. Aktualisieren Sie das Portfolio.",
+        "unpriced": "Ein Bestand hat keinen Preis oder keine Klassifizierung.",
+        "negative": "Barmittel, Nettovermögen oder Bestände sind negativ. Prüfen Sie Schulden und offene Abwicklungen.",
+        "classification": "Zwei Quellen klassifizieren dasselbe Instrument unterschiedlich.",
+        "sum": "Die Ziele müssen zusammen 100 % ergeben.",
+        "changed": "Eine andere Sitzung hat die gespeicherten Ziele geändert. Laden Sie die Seite vor dem Speichern neu.",
+        "unreadable": "Die Datei mit den gespeicherten Zielen ist nicht lesbar. Sie wurde nicht verändert.",
+        "identity": "Ein Konto oder Bestand hat keine stabile Kennung, daher kann das Ziel nicht gespeichert werden."
+      },
+      "limits": {
+        "no_orders": "Es werden keine Aufträge, Stückzahlen, Steuern, Gebühren oder Ausführungspreise erzeugt.",
+        "native_units": "Die Werte sind in {{currency}} wie von der jeweiligen Quelle gemeldet, ohne Wechselkurs.",
+        "pending_cash": "Die Barmittel enthalten offene Abwicklungen wie von der Quelle gemeldet."
+      }
     },
     "navAsOf": "Nettoinventarwert vom {{time}}",
     "quoteAsOf": "Kursstand: {{time}}"

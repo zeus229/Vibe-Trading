@@ -3661,7 +3661,25 @@
       "save": "Salvar metas",
       "clear": "Apagar metas salvas",
       "saved": "Metas salvas em {{time}}.",
-      "sold": "Metas salvas que não estão mais na carteira: {{symbols}}. Redistribua a porcentagem antes de calcular."
+      "sold": "Metas salvas que não estão mais na carteira: {{symbols}}. Redistribua a porcentagem antes de calcular.",
+      "added": "Posições sem meta salva: {{symbols}}. Contam como 0% até você definir uma.",
+      "errors": {
+        "snapshot": "A leitura da carteira está ausente, incompleta ou desatualizada. Atualize a carteira.",
+        "currency": "As contas usam moedas diferentes ou convertidas e não podem ser combinadas.",
+        "reconcile": "Uma conta não confere com suas posições e seu caixa. Atualize a carteira.",
+        "unpriced": "Há uma posição sem preço ou sem classificação.",
+        "negative": "Há caixa, patrimônio ou posições negativas. Verifique dívidas e liquidações pendentes.",
+        "classification": "Duas fontes classificam o mesmo instrumento de forma diferente.",
+        "sum": "As metas devem somar 100%.",
+        "changed": "Outra sessão alterou as metas salvas. Recarregue a página antes de salvar.",
+        "unreadable": "Não foi possível ler o arquivo de metas salvas. Ele não foi alterado.",
+        "identity": "Uma conta ou posição não tem identificador estável, por isso a meta não pode ser salva."
+      },
+      "limits": {
+        "no_orders": "Não são gerados ordens, quantidades, impostos, taxas nem preços de execução.",
+        "native_units": "Os valores estão em {{currency}}, como informado por cada fonte, sem taxa de câmbio.",
+        "pending_cash": "O caixa inclui liquidações pendentes, como informado pela fonte."
+      }
     },
     "navAsOf": "Valor da cota em {{time}}",
     "quoteAsOf": "Cotação em {{time}}"

@@ -3661,7 +3661,25 @@
       "save": "Save targets",
       "clear": "Clear saved targets",
       "saved": "Targets saved {{time}}.",
-      "sold": "Saved targets no longer held: {{symbols}}. Distribute their share before calculating."
+      "sold": "Saved targets no longer held: {{symbols}}. Distribute their share before calculating.",
+      "added": "Holdings without a saved target: {{symbols}}. They count as 0% until you set one.",
+      "errors": {
+        "snapshot": "The portfolio reading is missing, incomplete or out of date. Refresh the portfolio.",
+        "currency": "The accounts use different or converted currencies and cannot be combined.",
+        "reconcile": "An account does not match its holdings and cash. Refresh the portfolio.",
+        "unpriced": "A holding has no price or classification.",
+        "negative": "There is negative cash, net assets or holdings. Check debt and pending settlements.",
+        "classification": "Two sources classify the same instrument differently.",
+        "sum": "Targets must total 100%.",
+        "changed": "Another session changed the saved targets. Reload the page before saving.",
+        "unreadable": "The saved targets file cannot be read. It was left unchanged.",
+        "identity": "An account or holding has no stable identifier, so its target cannot be saved."
+      },
+      "limits": {
+        "no_orders": "No orders, quantities, taxes, fees or execution prices are generated.",
+        "native_units": "Values are in {{currency}} as reported by each source, without an exchange rate.",
+        "pending_cash": "Cash includes pending settlements as reported by the source."
+      }
     },
     "navAsOf": "NAV as of {{time}}",
     "quoteAsOf": "Quote as of {{time}}"

@@ -2,15 +2,16 @@
 
 Latest upstream sync: v0.1.21 (2026-12-21, next section). Previous deployed sync: 2026-12-03, upstream v0.1.20 `7ee39fc034287a390dc6e5da4b6095f779660f2b`, fork PR #103, original deployment `a41d8b75b53b8b339aa24fa94919484039900e96` (now rollback; see current production below). Older entries below are historical, not current deployment or pending-work instructions.
 
-## Saved rebalance targets (candidate, not deployed)
+## Saved rebalance targets (deployed 2026-12-22)
 
-`rebalance_targets.py` keeps one owner-saved set of target weights in `portfolio/rebalance_targets.json` (owner-only,
-covered by the home backup). `PUT` and `DELETE /api/portfolio/rebalance/targets` need the settings write permission and
-the revision the client last read; an older one gets 409. Targets are saved only if they give a valid proposal for the
-shown snapshot. The page restores them and names saved holdings that are no longer held. Nothing is ordered, scheduled
-or exposed to the agent.
+`rebalance_targets.py` keeps one set of target weights per portfolio in `portfolio/rebalance_targets.json` (owner-only,
+covered by the home backup). The portfolio is the sorted set of configured `source_id`s; holdings are the canonical ids
+of the proposal. An `UNRESOLVED:` holding cannot have a saved target. Weights, explicit zeros included, are kept as
+saved: a bought or sold holding is named on the page and nothing is redistributed. Writes need the settings permission
+and the revision the client last read; an older one gets 409. Known causes carry an `allocation_*` code that the page
+translates. Nothing is ordered, scheduled or exposed to the agent.
 
-- **Upstreamable:** all of it; it works for the USD and the native proposal.
+- **Upstreamable:** all of it; it depends on no connector or currency.
 
 ## Connector-recorded portfolio history (deployed 2026-12-22)
 
