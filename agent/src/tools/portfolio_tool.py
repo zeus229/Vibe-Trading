@@ -10,6 +10,7 @@ from typing import Any
 from src.agent.tools import BaseTool
 from src.config.limits import TOOL_RESULT_LIMIT
 from src.portfolio.config import InvalidPortfolioScope
+from src.portfolio.native_changes import is_change_currency
 from src.portfolio.service import PortfolioService
 from src.trading.connections import DuplicateConnectionId
 
@@ -282,7 +283,7 @@ class PortfolioSummaryTool(BaseTool):
             },
             "change_currency": {
                 "type": "string",
-                "description": "Display currency for compare_from only. Defaults to USD. Other units use unsuffixed amounts.",
+                "description": "Display currency for compare_from only. Defaults to USD. Other units use unsuffixed amounts. A native-currency portfolio compares only in its own currency.",
             },
             "compare_from": {
                 "type": "string",
@@ -330,15 +331,13 @@ class PortfolioSummaryTool(BaseTool):
             })
 
     def _summary(self, kwargs: dict[str, Any]) -> str:
-        from src.portfolio.fx import DISPLAY_RATE_CURRENCIES
-
         view = str(kwargs.pop("view", None) or "extended").strip().lower()
         if view not in {"extended", "compact"}:
             return json.dumps({"status": "error", "message": "Unsupported portfolio view"})
         if view == "compact":
             return self._compact(kwargs)
         currency = kwargs.get("change_currency", "USD")
-        if "change_currency" in kwargs and (kwargs.get("compare_from") is None or currency not in DISPLAY_RATE_CURRENCIES):
+        if "change_currency" in kwargs and (kwargs.get("compare_from") is None or not is_change_currency(currency)):
             return json.dumps({"status": "error", "message": "Use a supported change_currency with compare_from."})
         cursor = kwargs.get("page_cursor")
         curve = kwargs.get("include_curve", False)

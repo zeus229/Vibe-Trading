@@ -3314,6 +3314,7 @@
       "riskNote": "Nakit dışındaki pozisyonların net varlık içindeki payını görmek için brüt riski açın. HHI, brüt riskteki mutlak ağırlıkları kullanır. Çizgi eksik veya doğrulanmamış veriyi gösterir.",
       "title": "Hesap karşılaştırması",
       "note": "Bakiyeler ayrıdır. Aracı kurumlar USD, simülasyon ve gölge hesapları son kapanışta kendi baz para biriminde gösterilir.",
+      "noteNative": "Bağımsız bakiyeler. Her aracı kurum hesabı bildirdiği para biriminde; simülasyon ve gölge hesaplar temel para biriminde son kapanışla gösterilir.",
       "asOf": "Değerleme",
       "exposure": "Yatırım / net varlık",
       "pending": "Onaylı kapanış yok",
@@ -3614,7 +3615,11 @@
       "generate": "Öneriyi hesapla",
       "current": "Mevcut değer",
       "targetValue": "Hedef değer",
-      "change": "Değer değişimi"
+      "change": "Değer değişimi",
+      "native": "Her kaynağın bildirdiği şekilde {{currency}} cinsinden değerler, döviz kuru uygulanmaz. Mevcut dağılım:",
+      "cash": "Nakit",
+      "currentWeight": "Mevcut ağırlık",
+      "targetWeight": "Hedef ağırlık"
     },
     "navAsOf": "Birim net varlık değeri tarihi {{time}}",
     "quoteAsOf": "{{time}} itibarıyla fiyat"

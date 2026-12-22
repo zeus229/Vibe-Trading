@@ -3352,6 +3352,7 @@
       "riskNote": "Bruttoexposure aufklappen, um Positionsanteile am NAV ohne Barmittel zu sehen. Der HHI nutzt absolute Gewichte am Bruttoexposure. Ein Strich steht für fehlende oder unbestätigte Daten.",
       "title": "Kontenvergleich",
       "note": "Getrennte Salden. Brokerwerte in USD, Paper und Shadow zum letzten Schluss in der jeweiligen Basiswährung.",
+      "noteNative": "Unabhängige Salden. Jedes Brokerkonto erscheint in der gemeldeten Währung; Simulations- und Schattenkonten zum letzten Schluss in ihrer Basiswährung.",
       "asOf": "Bewertet am",
       "exposure": "Investiert / Nettovermögen",
       "pending": "Kein bestätigter Schluss",
@@ -3652,7 +3653,11 @@
       "generate": "Vorschlag berechnen",
       "current": "Aktueller Wert",
       "targetValue": "Zielwert",
-      "change": "Wertänderung"
+      "change": "Wertänderung",
+      "native": "Werte in {{currency}}, wie jede Quelle sie meldet, ohne Wechselkurs. Aktuelles Engagement:",
+      "cash": "Barmittel",
+      "currentWeight": "Aktuelles Gewicht",
+      "targetWeight": "Zielgewicht"
     },
     "navAsOf": "Nettoinventarwert vom {{time}}",
     "quoteAsOf": "Kursstand: {{time}}"

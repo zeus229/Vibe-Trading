@@ -47,6 +47,81 @@ def _check_accounts(snapshot):
     return total
 
 
+def _targets(target_weights: Any, current: dict[str, Decimal]) -> dict[str, Decimal]:
+    """Check user fractions against the held identities plus CASH."""
+    if not isinstance(target_weights, dict) or not target_weights or set(target_weights) - current.keys():
+        raise ValueError("targets must name held canonical_id values or CASH")
+    target: dict[str, Decimal] = {}
+    for key, raw in target_weights.items():
+        try:
+            if isinstance(raw, bool):
+                raise ValueError("boolean allocation")
+            weight = Decimal(str(raw))
+            if not weight.is_finite() or not 0 <= weight <= 1:
+                raise ValueError("invalid weight")
+        except (InvalidOperation, ValueError) as exc:
+            raise ValueError("target weights must be finite fractions between 0 and 1") from exc
+        target[key] = weight
+    if abs(sum(target.values()) - Decimal(1)) > Decimal("0.00000001"):
+        raise ValueError("target weights must sum to 1")
+    return target
+
+
+def _rows(current: dict[str, Decimal], target: dict[str, Decimal], rate: Decimal = Decimal(1)) -> list[dict[str, Any]]:
+    total = sum(current.values())
+    rows = []
+    for key in sorted(current):
+        weight = target.get(key, Decimal(0))
+        desired = total * weight
+        rows.append({
+            "canonical_id": key, "current_weight": float(current[key] / total),
+            "target_weight": float(weight), "drift": float(weight - current[key] / total),
+            "current_value": float(current[key] * rate),
+            "target_value": float(desired * rate),
+            "change_value": float((desired - current[key]) * rate),
+        })
+    return rows
+
+
+def propose_native_rebalance(snapshot: dict[str, Any], target_weights: dict[str, Any]) -> dict[str, Any]:
+    """Compare a snapshot valued in one native currency with user fractions, without FX.
+
+    Args:
+        snapshot: Immutable snapshot whose accounts all report the same native currency.
+        target_weights: Holding IDs from ``native_book`` (or CASH) to fractions summing to one.
+
+    Returns:
+        Value-only proposals in that currency, never orders.
+
+    Raises:
+        ValueError: The snapshot does not reconcile or the target is malformed.
+    """
+    from src.portfolio.native_book import native_book
+
+    book = native_book(snapshot)
+    current = {item.canonical_id: item.value for item in book.holdings}
+    current["CASH"] = book.cash
+    target = _targets(target_weights, current)
+    if book.total <= 0:
+        raise ValueError("portfolio value must be positive")
+    details = {item.canonical_id: item for item in book.holdings}
+    rows = _rows(current, target)
+    for row in rows:
+        item = details.get(row["canonical_id"])
+        row.update(symbol=item.symbol if item else "CASH", name=item.name if item else None,
+                   asset_type=item.asset_type if item else "cash", asset_class=item.asset_class if item else "cash")
+    limitations = ["No orders, quantities, taxes, fees or execution prices are generated.",
+                   f"Values are in {book.currency} as reported by each source; no exchange rate is applied."]
+    if book.cash_detail is not None and book.cash_detail["pending"] != 0:
+        limitations.append("Cash includes pending settlements as reported by the source (settled plus signed pending).")
+    return {
+        "mode": "proposal_only", "valuation_basis": "native", "snapshot_id": snapshot["snapshot_id"],
+        "created_at": snapshot["created_at"], "currency": book.currency, "fx_as_of": None, "rows": rows,
+        "cash_detail": {key: float(value) for key, value in book.cash_detail.items()} if book.cash_detail else None,
+        "limitations": limitations + snapshot.get("warnings", []),
+    }
+
+
 def propose_rebalance(snapshot: dict[str, Any], target_weights: dict[str, Any]) -> dict[str, Any]:
     """Compare a complete, dated snapshot with user-supplied allocation fractions.
 
@@ -76,21 +151,7 @@ def propose_rebalance(snapshot: dict[str, Any], target_weights: dict[str, Any]) 
     current["CASH"] = _amount(valuation["cash_usd"])
     if any(value < 0 for value in current.values()):
         raise ValueError("allocation proposals currently support long-only holdings")
-    if not isinstance(target_weights, dict) or not target_weights or set(target_weights) - current.keys():
-        raise ValueError("targets must name held canonical_id values or CASH")
-    target: dict[str, Decimal] = {}
-    for key, raw in target_weights.items():
-        try:
-            if isinstance(raw, bool):
-                raise ValueError("boolean allocation")
-            weight = Decimal(str(raw))
-            if not weight.is_finite() or not 0 <= weight <= 1:
-                raise ValueError("invalid weight")
-        except (InvalidOperation, ValueError) as exc:
-            raise ValueError("target weights must be finite fractions between 0 and 1") from exc
-        target[key] = weight
-    if abs(sum(target.values()) - Decimal(1)) > Decimal("0.00000001"):
-        raise ValueError("target weights must sum to 1")
+    target = _targets(target_weights, current)
     total = sum(current.values())
     if abs(total - equity) > Decimal("0.00000001") * len(snapshot["accounts"]):
         raise ValueError("Combined holdings and cash do not reconcile to net assets. Check the snapshot.")
@@ -98,17 +159,7 @@ def propose_rebalance(snapshot: dict[str, Any], target_weights: dict[str, Any]) 
         raise ValueError("portfolio value must be positive")
     currency = snapshot["display_currency"]
     rate = checked_display_rate(snapshot)
-    rows = []
-    for key in sorted(current):
-        weight = target.get(key, Decimal(0))
-        desired = total * weight
-        rows.append({
-            "canonical_id": key, "current_weight": float(current[key] / total),
-            "target_weight": float(weight), "drift": float(weight - current[key] / total),
-            "current_value": float(current[key] * rate),
-            "target_value": float(desired * rate),
-            "change_value": float((desired - current[key]) * rate),
-        })
+    rows = _rows(current, target, rate)
     return {
         "mode": "proposal_only", "snapshot_id": snapshot["snapshot_id"],
         "created_at": snapshot["created_at"], "currency": currency,

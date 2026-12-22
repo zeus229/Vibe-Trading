@@ -308,8 +308,25 @@ export interface RebalanceProposal {
   mode: "proposal_only";
   snapshot_id: string;
   currency: string;
-  rows: Array<{ canonical_id: string; current_value: number; target_value: number; change_value: number }>;
+  /** ``native``: amounts stay in the sources' own currency; no rate is applied. */
+  valuation_basis?: "native";
+  rows: Array<{ canonical_id: string; current_value: number; target_value: number; change_value: number;
+    current_weight?: number; target_weight?: number; drift?: number; symbol?: string; asset_class?: string | null }>;
+  limitations?: string[];
 }
+
+/** Weights of a snapshot valued in one native currency (``GET /api/portfolio/native-allocation``). */
+export type NativeAllocation = { status: "unavailable"; reason: string } | {
+  status: "ok";
+  snapshot_id: string;
+  currency: string;
+  total: number;
+  cash: number;
+  cash_weight: number;
+  holdings: Array<{ canonical_id: string; symbol: string; name?: string | null; asset_type?: string | null; asset_class?: string | null; value: number; weight: number }>;
+  asset_classes: Array<{ asset_class: string; value: number; weight: number }>;
+  accounts: Array<{ source_id: string; label?: string | null; total: number; cash: number; weight: number }>;
+};
 
 export interface PortfolioRefreshState {
   running: boolean;
@@ -1127,6 +1144,8 @@ export const api = {
     request<{ status: string; proposal: RebalanceProposal }>("/api/portfolio/rebalance", { method: "POST", body: JSON.stringify({ snapshot_id: snapshotId, target_weights: targetWeights }) }),
   getPortfolioHistory: (limit = 180) =>
     request<{ status: string; history: PortfolioHistoryPoint[] }>(`/api/portfolio/history?limit=${encodeURIComponent(String(limit))}`),
+  getPortfolioNativeAllocation: (snapshotId: string) =>
+    request<NativeAllocation>(`/api/portfolio/native-allocation?snapshot_id=${encodeURIComponent(snapshotId)}`),
   getPortfolioExternalHistory: () =>
     request<{ status: string; series: PortfolioSourceHistory[] }>("/api/portfolio/history/external"),
   downloadPortfolioCsv: async (snapshotId: string) => {

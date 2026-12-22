@@ -104,7 +104,8 @@ export function AccountComparison({ snapshotId }: { snapshotId?: string }) {
   const combined = overview.broker_risk;
   return <section className="min-w-0 rounded-xl border bg-card p-5">
     <h2 className="font-semibold">{t("portfolio.comparison.title")}</h2>
-    <p className="mt-1 text-xs text-muted-foreground">{t("portfolio.comparison.note")}</p>
+    <p className="mt-1 text-xs text-muted-foreground">{t(overview.accounts.some(row => row.environment === "live" && row.currency !== "USD")
+      ? "portfolio.comparison.noteNative" : "portfolio.comparison.note")}</p>
     {combined?.status === "unavailable" && <p className="mt-3 text-xs text-muted-foreground">
       {t("portfolio.comparison.noCombined")}
     </p>}

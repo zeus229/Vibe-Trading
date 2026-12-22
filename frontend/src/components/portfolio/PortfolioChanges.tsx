@@ -6,6 +6,8 @@ const drivers = ["price", "fx", "inventory", "cash", "margin_equity", "residual"
 type Effects = Record<Exclude<typeof drivers[number], "margin_equity">, number | null> & { margin_equity?: number };
 type Change = Effects & {
   cash_scope?: "partial" | "excluded";
+  // Native reports stay in one currency, so they have no FX effect.
+  valuation_basis?: "native";
   status: "ok";
   opposing_instruments?: number;
   classification_conflicts?: string[];
@@ -96,7 +98,8 @@ export function PortfolioChanges({ snapshot, history, currency }: { currency: st
   const reason = report?.status === "unavailable" ? report.reason : undefined;
   const units = new Intl.NumberFormat(i18n.language, { maximumFractionDigits: 8, signDisplay: "exceptZero" });
   const data = report?.status === "ok" && report.from_id === start && report.to_id === end ? report : null;
-  const effects = drivers.filter(key => key !== "margin_equity" || data?.margin_equity != null);
+  const native = data?.valuation_basis === "native";
+  const effects = drivers.filter(key => (key !== "margin_equity" || data?.margin_equity != null) && (key !== "fx" || !native));
   const accountColumns = [
     "holdings.colBroker", "attribution.opening", "attribution.closing", "changes.title",
     ...effects.map(key => `changes.${key}_usd` as const),
@@ -199,7 +202,7 @@ export function PortfolioChanges({ snapshot, history, currency }: { currency: st
         <div className="mt-2 max-h-80 overflow-auto">
           <table className="w-full whitespace-nowrap text-end text-xs tabular-nums">
             <thead className="sticky top-0 bg-card text-muted-foreground">
-              <tr>{(["holdings.colBroker", "holdings.colSymbol", "changes.units", "changes.quantity", "changes.price_usd", "changes.fx_usd", "changes.inventory_usd", "changes.title"] as const).map(key =>
+              <tr>{(["holdings.colBroker", "holdings.colSymbol", "changes.units", "changes.quantity", "changes.price_usd", "changes.fx_usd", "changes.inventory_usd", "changes.title"] as const).filter(key => key !== "changes.fx_usd" || !native).map(key =>
                 <th key={key} className="px-2 py-2 text-end font-medium first:text-start">{t(`portfolio.${key}`)}</th>)}</tr>
             </thead>
             <tbody>{data.positions.filter(row => !opposingOnly || row.opposing_change).map((row, index) => {
@@ -215,7 +218,7 @@ export function PortfolioChanges({ snapshot, history, currency }: { currency: st
                   {row.opposing_change && <span className="ms-2 font-medium text-primary" role="img"
                     aria-label={t("portfolio.changes.opposing")} title={t("portfolio.changes.opposing")}>⇅</span>}
                 </td>
-                {[row.price, row.fx, row.inventory, row.change].map((amount, i) =>
+                {(native ? [row.price, row.inventory, row.change] : [row.price, row.fx, row.inventory, row.change]).map((amount, i) =>
                   <td className="px-2 text-end" key={i}>{money.format(amount)}</td>)}
               </tr>;
             })}</tbody>

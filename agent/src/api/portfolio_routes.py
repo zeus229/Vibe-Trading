@@ -369,6 +369,11 @@ def register_portfolio_routes(app: FastAPI) -> None:
         response.headers["Cache-Control"] = "private, no-store"
         return {"status": "ok", "history": service().history(limit)}
 
+    @app.get("/api/portfolio/native-allocation", dependencies=[Depends(require_auth)])
+    def portfolio_native_allocation(response: Response, snapshot_id: str | None = Query(None, max_length=64)):
+        response.headers["Cache-Control"] = "private, no-store"
+        return service().native_allocation(snapshot_id)
+
     @app.get("/api/portfolio/history/external", dependencies=[Depends(require_auth)])
     def portfolio_external_history(response: Response):
         response.headers["Cache-Control"] = "private, no-store"
@@ -426,7 +431,9 @@ def register_portfolio_routes(app: FastAPI) -> None:
         baseline_id: str | None = Query(None, min_length=1),
         currency: str = Query("USD"),
     ):
-        if currency not in DISPLAY_RATE_CURRENCIES:
+        from src.portfolio.native_changes import is_change_currency
+
+        if not is_change_currency(currency):
             raise HTTPException(status_code=422, detail="Unsupported display currency")
         return service().changes(snapshot_id, baseline_id, currency=currency)
 

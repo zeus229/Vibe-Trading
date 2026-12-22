@@ -31,9 +31,16 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     accounts = portfolio_subparsers.add_parser("accounts", help="Compare separate broker, Paper and Shadow balances")
     accounts.add_argument("--snapshot-id", help="Pin the broker observation, keeping the latest simulation close")
     changes = portfolio_subparsers.add_parser("changes", help="Explain portfolio value changes between stored snapshots")
-    from src.portfolio.fx import DISPLAY_RATE_CURRENCIES
+    from src.portfolio.native_changes import is_change_currency
 
-    changes.add_argument("--currency", type=str.upper, choices=DISPLAY_RATE_CURRENCIES, default="USD")
+    def change_currency(value: str) -> str:
+        code = value.upper()
+        if not is_change_currency(code):
+            raise argparse.ArgumentTypeError(f"unsupported currency: {value}")
+        return code
+
+    changes.add_argument("--currency", type=change_currency, default="USD",
+                         help="Reporting currency; a native-currency portfolio uses its own")
     changes.add_argument("--snapshot-id", help="Ending observation (default: latest)")
     changes.add_argument("--baseline-id", help="Starting observation (default: previous complete)")
     portfolio_subparsers.add_parser("refresh", help="Read every enabled source now, store a new snapshot, and print it")

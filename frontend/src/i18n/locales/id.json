@@ -3352,6 +3352,7 @@
       "riskNote": "Buka eksposur bruto untuk melihat bobot posisi terhadap NAB tanpa kas. HHI menggunakan bobot absolut terhadap eksposur bruto. Tanda pisah berarti data hilang atau belum terkonfirmasi.",
       "title": "Perbandingan akun",
       "note": "Saldo dipisah. Akun broker dalam USD, simulasi dan Shadow pada penutupan terakhir dalam mata uang dasar.",
+      "noteNative": "Saldo terpisah. Setiap akun broker ditampilkan dalam mata uang yang dilaporkannya; akun simulasi dan bayangan pada penutupan terakhir dalam mata uang dasarnya.",
       "asOf": "Waktu valuasi",
       "exposure": "Investasi / NAB",
       "pending": "Belum ada penutupan terkonfirmasi",
@@ -3652,7 +3653,11 @@
       "generate": "Hitung usulan",
       "current": "Nilai saat ini",
       "targetValue": "Nilai target",
-      "change": "Perubahan nilai"
+      "change": "Perubahan nilai",
+      "native": "Nilai dalam {{currency}} sebagaimana dilaporkan setiap sumber, tanpa kurs. Eksposur saat ini:",
+      "cash": "Kas",
+      "currentWeight": "Bobot saat ini",
+      "targetWeight": "Bobot target"
     },
     "navAsOf": "NAB per unit pada {{time}}",
     "quoteAsOf": "Harga per {{time}}"
