@@ -3352,6 +3352,7 @@
       "riskNote": "Despliega la exposición bruta para ver los pesos sobre el patrimonio sin incluir efectivo. El HHI usa pesos absolutos sobre la exposición bruta. El guion indica datos ausentes o sin confirmar.",
       "title": "Comparar cuentas",
       "note": "Saldos independientes. El bróker se muestra en USD y las cuentas simuladas y sombra al último cierre en su moneda base.",
+      "noteNative": "Saldos independientes. Cada cuenta del bróker se muestra en la moneda que informa; las simuladas y sombra, al último cierre en su moneda base.",
       "asOf": "Valoración",
       "exposure": "Inversión / patrimonio",
       "pending": "Sin cierre confirmado",
@@ -3652,7 +3653,11 @@
       "generate": "Calcular propuesta",
       "current": "Valor actual",
       "targetValue": "Valor objetivo",
-      "change": "Cambio de valor"
+      "change": "Cambio de valor",
+      "native": "Valores en {{currency}} tal como los informa cada fuente, sin tipo de cambio. Exposición actual:",
+      "cash": "Efectivo",
+      "currentWeight": "Peso actual",
+      "targetWeight": "Peso objetivo"
     },
     "navAsOf": "Valor liquidativo al {{time}}",
     "quoteAsOf": "Cotización a {{time}}"

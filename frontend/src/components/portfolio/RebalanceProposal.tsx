@@ -1,20 +1,50 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { api, type PortfolioSnapshot, type RebalanceProposal as Proposal } from "@/lib/api";
+import { api, type NativeAllocation, type PortfolioSnapshot, type RebalanceProposal as Proposal } from "@/lib/api";
+
+/** A snapshot whose sources report only their own currency has no USD holdings to combine. */
+function isNative(snapshot: PortfolioSnapshot) {
+  return !snapshot.combined_holdings?.length && Object.keys(snapshot.totals?.native_by_currency ?? {}).length > 0;
+}
 
 /** Value-only drift analysis against the exact snapshot shown to the user. */
 export function RebalanceProposal({ snapshot }: { snapshot: PortfolioSnapshot }) {
   const { t, i18n } = useTranslation();
   const [targets, setTargets] = useState<Record<string, string>>({});
   const [proposal, setProposal] = useState<Proposal | null>(null);
+  const [allocation, setAllocation] = useState<NativeAllocation | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  useEffect(() => { setTargets({}); setProposal(null); setError(""); }, [snapshot.snapshot_id]);
-  const ids = [...(snapshot.combined_holdings ?? []).flatMap((row) => row.canonical_id ? [row.canonical_id] : []), "CASH"];
-  const money = (value: number) => new Intl.NumberFormat(i18n.language, { style: "currency", currency: proposal?.currency ?? (snapshot.display_currency ?? "USD"), maximumFractionDigits: 2 }).format(value);
+  const native = isNative(snapshot);
+  useEffect(() => { setTargets({}); setProposal(null); setError(""); setAllocation(null); }, [snapshot.snapshot_id]);
+  useEffect(() => {
+    if (!native) return;
+    let live = true;
+    api.getPortfolioNativeAllocation(snapshot.snapshot_id).then(
+      (result) => { if (live) setAllocation(result); },
+      (cause) => { if (live) setAllocation({ status: "unavailable", reason: cause instanceof Error ? cause.message : String(cause) }); },
+    );
+    return () => { live = false; };
+  }, [native, snapshot.snapshot_id]);
+  const held = native
+    ? allocation?.status === "ok" ? allocation.holdings : []
+    : (snapshot.combined_holdings ?? []).flatMap((row) => row.canonical_id ? [{ canonical_id: row.canonical_id, symbol: row.symbol ?? row.canonical_id, asset_class: null as string | null | undefined, weight: undefined as number | undefined }] : []);
+  const ids = [...held.map((row) => row.canonical_id), "CASH"];
+  const labels = Object.fromEntries(held.map((row) => [row.canonical_id, row]));
+  const cashName = t("portfolio.rebalance.cash");
+  const nativeName = (id: string, symbol?: string | null) => id === "CASH" ? cashName : symbol ?? labels[id]?.symbol ?? id;
+  const currency = proposal?.currency ?? (native && allocation?.status === "ok" ? allocation.currency : snapshot.display_currency ?? "USD");
+  const money = (value: number) => new Intl.NumberFormat(i18n.language, { style: "currency", currency, maximumFractionDigits: 2 }).format(value);
+  const percent = (value: number | undefined) => value == null ? "—" : new Intl.NumberFormat(i18n.language, { style: "percent", maximumFractionDigits: 2 }).format(value);
+  const ready = !native || allocation?.status === "ok";
   return <details className="rounded-xl border bg-card p-5">
     <summary className="cursor-pointer font-semibold">{t("portfolio.rebalance.title")}</summary>
     <p className="my-3 text-sm text-muted-foreground">{t("portfolio.rebalance.hint")}</p>
+    {native && allocation?.status === "ok" && <p className="mb-3 text-xs text-muted-foreground">
+      {t("portfolio.rebalance.native", { currency: allocation.currency })}{" "}
+      {allocation.asset_classes.map((row) => `${row.asset_class === "cash" ? t("portfolio.rebalance.cash") : row.asset_class} ${percent(row.weight)}`).join(" · ")}
+    </p>}
+    {native && allocation?.status === "unavailable" && <p role="alert" className="mb-3 text-sm text-danger">{allocation.reason}</p>}
     <form onSubmit={async (event) => {
       event.preventDefault(); setBusy(true); setError(""); setProposal(null);
       try {
@@ -23,10 +53,15 @@ export function RebalanceProposal({ snapshot }: { snapshot: PortfolioSnapshot })
       } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
       finally { setBusy(false); }
     }}>
-      <div className="grid max-h-80 gap-2 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3">{ids.map((id) => <label key={id} className="flex items-center justify-between gap-2 rounded-md border p-2 text-sm"><span className="break-all" dir="ltr">{id}</span><input aria-label={t("portfolio.rebalance.target", { id })} type="number" min="0" max="100" step="any" value={targets[id] ?? ""} disabled={busy} onChange={(event) => { setTargets({ ...targets, [id]: event.target.value }); setProposal(null); }} className="w-24 rounded border bg-background p-2" placeholder="0 %" /></label>)}</div>
-      <button disabled={busy || !snapshot.complete || !snapshot.combined_holdings} className="my-3 rounded-md border px-4 py-2 text-sm disabled:opacity-50">{t("portfolio.rebalance.generate")}</button>
+      <div className="grid max-h-80 gap-2 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3">{ids.map((id) => <label key={id} className="flex items-center justify-between gap-2 rounded-md border p-2 text-sm">
+        <span className="break-all" dir="ltr">{native && labels[id] ? <>{labels[id].symbol} <span className="text-xs text-muted-foreground">{labels[id].asset_class} · {percent(labels[id].weight)}</span></>
+          : native && id === "CASH" ? <>{cashName}{allocation?.status === "ok" && <span className="text-xs text-muted-foreground"> · {percent(allocation.cash_weight)}</span>}</> : id}</span>
+        <input aria-label={t("portfolio.rebalance.target", { id: native ? nativeName(id) : id })} type="number" min="0" max="100" step="any" value={targets[id] ?? ""} disabled={busy || !ready} onChange={(event) => { setTargets({ ...targets, [id]: event.target.value }); setProposal(null); }} className="w-24 rounded border bg-background p-2" placeholder="0 %" /></label>)}</div>
+      <button disabled={busy || !snapshot.complete || !ready || (!native && !snapshot.combined_holdings)} className="my-3 rounded-md border px-4 py-2 text-sm disabled:opacity-50">{t("portfolio.rebalance.generate")}</button>
     </form>
     {error && <p role="alert" className="text-sm text-danger">{error}</p>}
-    {proposal && <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr><th className="text-start">{t("portfolio.holdings.colSymbol")}</th><th>{t("portfolio.rebalance.current")}</th><th>{t("portfolio.rebalance.targetValue")}</th><th>{t("portfolio.rebalance.change")}</th></tr></thead><tbody>{proposal.rows.map((row) => <tr key={row.canonical_id}><td className="py-2" dir="ltr">{row.canonical_id}</td><td className="text-center">{money(row.current_value)}</td><td className="text-center">{money(row.target_value)}</td><td className="text-center">{money(row.change_value)}</td></tr>)}</tbody></table><p className="mt-2 text-xs text-muted-foreground">{t("portfolio.rebalance.hint")}</p></div>}
+    {proposal && <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr><th className="text-start">{t("portfolio.holdings.colSymbol")}</th>{proposal.valuation_basis === "native" && <><th>{t("portfolio.rebalance.currentWeight")}</th><th>{t("portfolio.rebalance.targetWeight")}</th></>}<th>{t("portfolio.rebalance.current")}</th><th>{t("portfolio.rebalance.targetValue")}</th><th>{t("portfolio.rebalance.change")}</th></tr></thead><tbody>{proposal.rows.map((row) => <tr key={row.canonical_id}><td className="py-2" dir="ltr">{proposal.valuation_basis === "native" ? nativeName(row.canonical_id, row.symbol) : row.canonical_id}</td>{proposal.valuation_basis === "native" && <><td className="text-center">{percent(row.current_weight)}</td><td className="text-center">{percent(row.target_weight)}</td></>}<td className="text-center">{money(row.current_value)}</td><td className="text-center">{money(row.target_value)}</td><td className="text-center">{money(row.change_value)}</td></tr>)}</tbody></table>
+      {proposal.valuation_basis === "native" ? <ul className="mt-2 list-disc ps-5 text-xs text-muted-foreground">{proposal.limitations?.map((text) => <li key={text}>{text}</li>)}</ul>
+        : <p className="mt-2 text-xs text-muted-foreground">{t("portfolio.rebalance.hint")}</p>}</div>}
   </details>;
 }

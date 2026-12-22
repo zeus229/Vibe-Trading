@@ -3352,6 +3352,7 @@
       "riskNote": "Expand gross exposure for position weights as a share of NAV, excluding cash. HHI uses absolute position weights within gross exposure. A dash indicates missing or unconfirmed data.",
       "title": "Account comparison",
       "note": "Balances stay separate. Broker values use USD. Paper and Shadow use the latest ledger close in their base currency.",
+      "noteNative": "Independent balances. Each broker account is shown in the currency it reports; simulated and shadow accounts at their latest close in their base currency.",
       "asOf": "Valued at",
       "exposure": "Invested / NAV",
       "pending": "No confirmed close",
@@ -3652,7 +3653,11 @@
       "generate": "Calculate proposal",
       "current": "Current value",
       "targetValue": "Target value",
-      "change": "Value change"
+      "change": "Value change",
+      "native": "Values in {{currency}} as reported by each source; no exchange rate. Current exposure:",
+      "cash": "Cash",
+      "currentWeight": "Current weight",
+      "targetWeight": "Target weight"
     },
     "navAsOf": "NAV as of {{time}}",
     "quoteAsOf": "Quote as of {{time}}"

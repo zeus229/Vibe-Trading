@@ -384,6 +384,30 @@ def _simulations(limit):
     return rows
 
 
+def _native_row(snapshot, account, history):
+    """Show a native account in its own currency, without converting or estimating risk."""
+    from src.portfolio.native_changes import native_account_balance
+
+    nav = native_account_balance(snapshot, account)
+    priced = nav is not None and not account.get("unpriced_position_count") and account.get("unpriced_or_other_native") == 0
+    cash = None
+    if nav is not None and account.get("include_cash") is True:
+        cash = decimal(account["cash_native"]) + decimal(account["unsettled_cash_native"])
+    return {
+        "history": history,
+        "cash_breakdown": None,
+        "risk": None,
+        "environment": account.get("environment", "unknown"),
+        "read_origin": account.get("read_origin", "unknown"),
+        "label": account["label"],
+        "currency": account["native_currency"],
+        "as_of": (account.get("import_metadata") or {}).get("source_mtime") or snapshot["created_at"],
+        "status": "ok" if nav is not None else "error",
+        **({"failure_kind": "configuration"} if account.get("failure_kind") == "configuration" else {}),
+        **_balances(nav, cash, account.get("priced_value_native") if priced else None),
+    }
+
+
 def account_overview(
     snapshot: dict[str, Any] | None, *, anonymize: bool = False, store=None, paged_history: bool = False,
 ) -> dict[str, Any]:
@@ -406,6 +430,9 @@ def account_overview(
     for position in (snapshot or {}).get("positions", []):
         by_source[position.get("source_id")].append(position)
     for account in (snapshot or {}).get("accounts", []):
+        if account.get("native_currency"):
+            rows.append(_native_row(snapshot, account, history.get(account.get("source_id"), [])))
+            continue
         readable = account_balance(snapshot, account) is not None
         stale = readable and snapshot.get("fx", {}).get("stale") is not False
         valid = readable and not stale

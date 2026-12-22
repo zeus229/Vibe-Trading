@@ -282,3 +282,14 @@ it("explains an FX gap while keeping the previous balance and Paper close access
   expect(screen.getByRole("button", { name: /Broker.*—/ })).toBeInTheDocument();
   expect(screen.queryByText(i18n.t("portfolio.accounts.failed"))).not.toBeInTheDocument();
 });
+
+it("says a broker account is shown in its own currency when it is not USD", async () => {
+  await i18n.changeLanguage("en");
+  read.mockResolvedValue({ paper_status: "ok", accounts: [
+    { label: "Native", environment: "live", status: "ok", currency: "CLP", nav: 1400, cash: 100, exposure: 0.93, risk: null },
+  ] });
+  render(<AccountComparison />);
+  expect(await screen.findByText(/shown in the currency it reports/)).toBeVisible();
+  expect(screen.queryByText(i18n.t("portfolio.comparison.note"))).toBeNull();
+  expect(screen.getByText(/CLP\s*1,400/)).toBeVisible();
+});
