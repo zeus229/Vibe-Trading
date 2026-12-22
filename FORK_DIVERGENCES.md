@@ -2,6 +2,20 @@
 
 Latest upstream sync: v0.1.21 (2026-12-21, next section). Previous deployed sync: 2026-12-03, upstream v0.1.20 `7ee39fc034287a390dc6e5da4b6095f779660f2b`, fork PR #103, original deployment `a41d8b75b53b8b339aa24fa94919484039900e96` (now rollback; see current production below). Older entries below are historical, not current deployment or pending-work instructions.
 
+## Connector-recorded portfolio history (candidate, not deployed)
+
+A local connector can declare `portfolio_history.read` and implement `get_portfolio_history()`. It returns
+`portfolio_history.v1`: dated end-of-day values in the account's native currency, optional converted values that
+name their method, an evidence basis per point (`observed`, `reconciled`, `estimated`) and trading-day gaps.
+`external_history.checked_history` rejects anything else. `GET /api/portfolio/history/external` reads it on demand;
+Vibe stores nothing and computes no return or FX rate. The Portfolio page draws it in its own card, apart from
+Vibe's snapshots. Connectors without the capability are never called.
+
+- **Upstreamable:** the capability, the contract, the validation and the card. Nothing in them is specific to a
+  market or currency (tests use CLP).
+- **Fork only:** the Asistente Casa connector implements it from its stored daily closes.
+- **Deploy order:** Vibe first. A manifest that declares the capability is rejected by older Vibe versions.
+
 ## Native-currency history (2026-12-21)
 
 `PortfolioStore.history` projects `totals.native_by_currency` as `native_totals`, nulls the converted totals of

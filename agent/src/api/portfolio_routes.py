@@ -369,6 +369,11 @@ def register_portfolio_routes(app: FastAPI) -> None:
         response.headers["Cache-Control"] = "private, no-store"
         return {"status": "ok", "history": service().history(limit)}
 
+    @app.get("/api/portfolio/history/external", dependencies=[Depends(require_auth)])
+    def portfolio_external_history(response: Response):
+        response.headers["Cache-Control"] = "private, no-store"
+        return {"status": "ok", "series": service().external_history()}
+
     @app.get("/api/portfolio/attribution", dependencies=[Depends(require_auth)])
     def portfolio_attribution(version: str = Query(min_length=1), start: str | None = None, end: str | None = None):
         from src.portfolio.attribution import journal_attribution

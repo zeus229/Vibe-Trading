@@ -365,6 +365,20 @@ def get_accounts(profile_id: str | None = None, **overrides: Any) -> dict[str, A
     )
 
 
+def get_portfolio_history(
+    profile_id: str | None = None, *, start: str | None = None, end: str | None = None, **overrides: Any,
+) -> dict[str, Any]:
+    """Read the daily valuations a local connector records for its account.
+
+    Only local plugins that declare ``portfolio_history.read`` are called.
+    Every other profile gets the standard unsupported payload.
+    """
+    profile = _read_profile(profile_id, overrides)
+    if profile.transport != "local_plugin" or "portfolio_history.read" not in profile.capabilities:
+        return _unsupported(profile, "portfolio_history.read")
+    return _local_plugin_call(profile, "get_portfolio_history", overrides, start=start, end=end)
+
+
 def get_positions(profile_id: str | None = None, **overrides: Any) -> dict[str, Any]:
     """Read positions for a connector profile."""
     profile = _read_profile(profile_id, overrides)

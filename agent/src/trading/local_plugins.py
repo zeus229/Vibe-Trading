@@ -11,13 +11,13 @@ from types import ModuleType
 from typing import Any
 
 from src.config.paths import get_runtime_root
-from src.trading.types import READ_CAPABILITIES, TradingProfile
+from src.trading.types import PORTFOLIO_EXTENDED_READ_CAPABILITIES, READ_CAPABILITIES, TradingProfile
 
 MANIFEST_FILENAME = "connector.json"
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,79}$")
 _FIELD_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 _REQUIRED_CAPABILITIES = {"account.read", "positions.read"}
-_ALLOWED_CAPABILITIES = frozenset(READ_CAPABILITIES)
+_ALLOWED_CAPABILITIES = frozenset(READ_CAPABILITIES + PORTFOLIO_EXTENDED_READ_CAPABILITIES)
 
 _CACHE_LIMIT = 16
 _ManifestSignature = tuple[tuple[str, int, int], ...]

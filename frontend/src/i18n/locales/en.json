@@ -3497,6 +3497,22 @@
       "nativeOnly": "No history in {{currency}}. These snapshots are valued in {{currencies}} and hold no exchange rate.",
       "mixed": "Snapshots that mix currencies without an exchange rate have no single total and are left as gaps."
     },
+    "sourceHistory": {
+      "title": "Daily closes recorded by {{source}}",
+      "hint": "End-of-day values as recorded by the source. They include deposits and withdrawals: this is not a return or TWR. Vibe does not store or recalculate them, and they are separate from Vibe's own snapshots below.",
+      "converted": "{{currency}} ({{method}})",
+      "gap": "No value recorded for this trading day",
+      "basis": {
+        "observed": "Observed close",
+        "reconciled": "Reconciled",
+        "estimated": "Estimated"
+      },
+      "error": "Source history unavailable: {{error}}",
+      "empty": "The source has no recorded closes yet",
+      "currency": "Currency",
+      "coverage": "{{count}} closes from {{from}} to {{to}}, {{gaps}} trading days without a value",
+      "partial": "{{count}} closes have no {{currency}} value"
+    },
     "credentials": {
       "title": "Connections and credentials",
       "readOnlyProfile": "Read-only profile",

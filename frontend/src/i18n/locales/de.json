@@ -3497,6 +3497,22 @@
       "nativeOnly": "Kein Verlauf in {{currency}}. Diese Momentaufnahmen sind in {{currencies}} bewertet und enthalten keinen Wechselkurs.",
       "mixed": "Momentaufnahmen mit mehreren Währungen ohne Wechselkurs haben keine Gesamtsumme und bleiben als Lücken."
     },
+    "sourceHistory": {
+      "title": "Von {{source}} erfasste Tagesschlusswerte",
+      "hint": "Schlusswerte, wie die Quelle sie erfasst. Sie enthalten Ein- und Auszahlungen: keine Rendite und keine TWR. Vibe speichert oder berechnet sie nicht neu; sie bleiben von Vibes eigenen Momentaufnahmen unten getrennt.",
+      "converted": "{{currency}} ({{method}})",
+      "gap": "Für diesen Handelstag ist kein Wert erfasst",
+      "basis": {
+        "observed": "Beobachteter Schluss",
+        "reconciled": "Abgeglichen",
+        "estimated": "Geschätzt"
+      },
+      "error": "Verlauf der Quelle nicht verfügbar: {{error}}",
+      "empty": "Die Quelle hat noch keine Schlusswerte erfasst",
+      "currency": "Währung",
+      "coverage": "{{count}} Schlusswerte von {{from}} bis {{to}}, {{gaps}} Handelstage ohne Wert",
+      "partial": "{{count}} Schlusswerte haben keinen Wert in {{currency}}"
+    },
     "credentials": {
       "title": "Verbindungen und Zugangsdaten",
       "readOnlyProfile": "Schreibgeschütztes Profil",

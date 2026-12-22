@@ -3459,6 +3459,22 @@
       "nativeOnly": "{{currency}} için geçmiş yok. Bu anlık görüntüler {{currencies}} cinsinden değerlendi ve döviz kuru içermiyor.",
       "mixed": "Döviz kuru olmadan para birimlerini karıştıran anlık görüntülerin tek bir toplamı yoktur; boşluk olarak gösterilir."
     },
+    "sourceHistory": {
+      "title": "{{source}} tarafından kaydedilen günlük kapanışlar",
+      "hint": "Kaynağın kaydettiği gün sonu değerleri. Para giriş ve çıkışlarını içerir: getiri veya TWR değildir. Vibe bunları saklamaz ya da yeniden hesaplamaz; aşağıdaki Vibe anlık görüntülerinden ayrı tutulur.",
+      "converted": "{{currency}} ({{method}})",
+      "gap": "Bu işlem günü için kayıtlı değer yok",
+      "basis": {
+        "observed": "Gözlenen kapanış",
+        "reconciled": "Mutabık",
+        "estimated": "Tahmini"
+      },
+      "error": "Kaynak geçmişi kullanılamıyor: {{error}}",
+      "empty": "Kaynakta henüz kayıtlı kapanış yok",
+      "currency": "Para birimi",
+      "coverage": "{{from}} ile {{to}} arasında {{count}} kapanış, değeri olmayan {{gaps}} işlem günü",
+      "partial": "{{count}} kapanışın {{currency}} değeri yok"
+    },
     "credentials": {
       "title": "Bağlantılar ve kimlik bilgileri",
       "readOnlyProfile": "Salt okunur profil",

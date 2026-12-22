@@ -33,6 +33,7 @@ import {
   type PortfolioSettings,
   type PortfolioSnapshot,
   type PortfolioSourceCatalogItem,
+  type PortfolioSourceHistory,
 } from "@/lib/api";
 import { mountChart } from "@/lib/chart-lifecycle";
 import { escapeHtml } from "@/lib/escapeHtml";
@@ -167,6 +168,7 @@ export function Portfolio() {
   const { t } = useTranslation();
   const [snapshot, setSnapshot] = useState<PortfolioSnapshot | null>(null);
   const [history, setHistory] = useState<PortfolioHistoryPoint[]>([]);
+  const [sourceHistory, setSourceHistory] = useState<PortfolioSourceHistory[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [reconnectingSource, setReconnectingSource] = useState<string | null>(null);
@@ -188,6 +190,7 @@ export function Portfolio() {
     setLoading(false);
     setSnapshot(null);
     setHistory([]);
+    setSourceHistory([]);
     setSourceFilter("all");
     setRefreshState(null);
     setRefreshing(false);
@@ -219,6 +222,11 @@ export function Portfolio() {
       if (request !== generation.current) return;
       setSnapshot(current.snapshot);
       setHistory(points.history ?? []);
+      // Optional: only sources that declare a recorded history return a series.
+      api.getPortfolioExternalHistory().then(
+        (result) => { if (request === generation.current) setSourceHistory(result?.series ?? []); },
+        () => { if (request === generation.current) setSourceHistory([]); },
+      );
       setDisplayCurrencies(configuration.display_currencies);
       setPortfolioSettings(configuration.settings);
       setSourceCatalog(configuration.catalog);
@@ -650,6 +658,7 @@ export function Portfolio() {
             </section>
 
             <RebalanceProposal key={snapshot.snapshot_id + displayCurrency} snapshot={snapshot} />
+            {sourceHistory.map((series) => <SourceHistoryChart key={series.source_id} series={series} />)}
             <HistoryChart history={history} currency={displayCurrency} />
 
             <section className="rounded-xl border bg-card p-5">
@@ -982,6 +991,78 @@ function HistoryChart({ history, currency = "USD" }: { history: PortfolioHistory
     {mixed && <p className="mt-2 text-xs text-muted-foreground">{t("portfolio.history.mixed")}</p>}
     {unavailable ? <div className="flex h-44 items-center justify-center text-center text-sm text-muted-foreground">{t("portfolio.history.nativeOnly", { currency, currencies: nativeCurrencies.join(", ") })}</div>
       : history.length ? <div ref={ref} className="mt-4 h-64 w-full" /> : <div className="flex h-44 items-center justify-center text-sm text-muted-foreground">{t("portfolio.history.empty")}</div>}
+  </section>;
+}
+
+const BASIS_COLORS = { observed: "#4f6edb", reconciled: "#2a9d8f", estimated: "#9ca3af" } as const;
+
+/** Closes recorded by the source, kept apart from Vibe's own snapshots. Gaps stay breaks. */
+function SourceHistoryChart({ series }: { series: PortfolioSourceHistory }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const { t, i18n: instance } = useTranslation();
+  const dark = useThemeDark();
+  const codes = Object.keys(series.currencies ?? {});
+  const [currency, setCurrency] = useState(series.native_currency ?? codes[0] ?? "USD");
+  const points = series.points ?? [];
+  const label = (code: string) => {
+    const meta = series.currencies?.[code];
+    return meta?.role === "converted" && meta.method ? t("portfolio.sourceHistory.converted", { currency: code, method: meta.method }) : code;
+  };
+  useEffect(() => {
+    if (series.status !== "ok" || !ref.current || ref.current.clientWidth === 0) return;
+    const theme = getChartTheme();
+    const mounted = mountChart(ref.current);
+    const at = (day: string) => Date.parse(`${day}T12:00:00Z`);
+    const rows = [
+      ...points.map((point) => ({ time: at(point.date), point })),
+      ...(series.gaps ?? []).map((day) => ({ time: at(day), point: undefined })),
+    ].sort((a, b) => a.time - b.time);
+    const day = (time: number) => new Date(time).toLocaleDateString(uiLocale(), { timeZone: "UTC" });
+    mounted.chart.setOption({
+      backgroundColor: "transparent",
+      grid: { left: 18, right: 18, top: 25, bottom: 56, containLabel: true },
+      tooltip: {
+        trigger: "axis", backgroundColor: theme.tooltipBg, borderColor: theme.tooltipBorder, textStyle: { color: theme.tooltipText },
+        formatter: (items: Array<{ dataIndex: number }>) => {
+          const row = rows[items[0]?.dataIndex];
+          if (!row) return "";
+          if (!row.point) return `${day(row.time)}<br/>${t("portfolio.sourceHistory.gap")}`;
+          return `${day(row.time)}<br/>${money(row.point.values[currency] ?? null, currency)}<br/>${t(`portfolio.sourceHistory.basis.${row.point.basis}`)} · ${row.point.quality}`;
+        },
+      },
+      xAxis: { type: "time", axisLabel: { color: theme.textColor, hideOverlap: true }, axisLine: { lineStyle: { color: theme.gridColor } } },
+      yAxis: { type: "value", scale: true, axisLabel: { color: theme.textColor, formatter: (v: number) => compactMoney(v, currency) }, splitLine: { lineStyle: { color: theme.gridColor, opacity: 0.45 } } },
+      dataZoom: [{ type: "inside" }, { type: "slider", height: 18, bottom: 8 }],
+      series: [{
+        type: "line", connectNulls: false, smooth: false, symbol: "circle", symbolSize: 4, showSymbol: true, showAllSymbol: true,
+        lineStyle: { width: 1.5, color: theme.textColor, opacity: 0.55 },
+        data: rows.map((row) => ({
+          value: [row.time, row.point?.values[currency] ?? null],
+          itemStyle: { color: row.point ? BASIS_COLORS[row.point.basis] : undefined },
+        })),
+      }],
+    });
+    return () => mounted.dispose();
+  }, [series, points, dark, instance.language, currency, t]);
+  if (series.status !== "ok") {
+    return <section className="rounded-xl border bg-card p-5"><h2 className="font-semibold">{t("portfolio.sourceHistory.title", { source: series.label })}</h2>
+      <p role="status" className="mt-2 text-sm text-muted-foreground">{t("portfolio.sourceHistory.error", { error: series.error ?? "" })}</p></section>;
+  }
+  const missing = points.filter((point) => point.values[currency] == null).length;
+  return <section className="rounded-xl border bg-card p-5">
+    <div className="flex flex-wrap items-start justify-between gap-3">
+      <div><h2 className="font-semibold">{t("portfolio.sourceHistory.title", { source: series.label })}</h2>
+        <p className="mt-1 text-xs text-muted-foreground">{t("portfolio.sourceHistory.hint")}</p></div>
+      {codes.length > 1 && <div className="flex gap-1" role="group" aria-label={t("portfolio.sourceHistory.currency")}>{codes.map((code) =>
+        <button key={code} type="button" aria-pressed={code === currency} onClick={() => setCurrency(code)}
+          className={`rounded-md border px-2 py-1 text-xs ${code === currency ? "bg-primary text-primary-foreground" : ""}`}>{label(code)}</button>)}</div>}
+    </div>
+    {points.length ? <div ref={ref} className="mt-4 h-72 w-full" /> : <div className="flex h-44 items-center justify-center text-sm text-muted-foreground">{t("portfolio.sourceHistory.empty")}</div>}
+    <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+      {(["observed", "reconciled", "estimated"] as const).map((basis) => <span key={basis}><span aria-hidden style={{ color: BASIS_COLORS[basis] }}>●</span> {t(`portfolio.sourceHistory.basis.${basis}`)}</span>)}
+      {points.length > 0 && <span>{t("portfolio.sourceHistory.coverage", { count: points.length, from: points[0].date, to: points[points.length - 1].date, gaps: series.gaps?.length ?? 0 })}</span>}
+      {missing > 0 && <span>{t("portfolio.sourceHistory.partial", { count: missing, currency: label(currency) })}</span>}
+    </p>
   </section>;
 }
 

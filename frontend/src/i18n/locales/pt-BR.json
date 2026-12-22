@@ -3497,6 +3497,22 @@
       "nativeOnly": "Sem histórico em {{currency}}. Estes registros estão avaliados em {{currencies}} e não guardam uma taxa de câmbio.",
       "mixed": "Registros que misturam moedas sem taxa de câmbio não têm um total único e aparecem como lacunas."
     },
+    "sourceHistory": {
+      "title": "Fechamentos diários registrados por {{source}}",
+      "hint": "Valores de fechamento conforme registrados pela fonte. Incluem aportes e retiradas: não é rentabilidade nem TWR. O Vibe não os armazena nem recalcula, e eles ficam separados dos snapshots do próprio Vibe, abaixo.",
+      "converted": "{{currency}} ({{method}})",
+      "gap": "Sem valor registrado para este pregão",
+      "basis": {
+        "observed": "Fechamento observado",
+        "reconciled": "Conciliado",
+        "estimated": "Estimado"
+      },
+      "error": "Histórico da fonte indisponível: {{error}}",
+      "empty": "A fonte ainda não tem fechamentos registrados",
+      "currency": "Moeda",
+      "coverage": "{{count}} fechamentos de {{from}} a {{to}}, {{gaps}} pregões sem valor",
+      "partial": "{{count}} fechamentos não têm valor em {{currency}}"
+    },
     "credentials": {
       "title": "Conexões e credenciais",
       "readOnlyProfile": "Perfil somente leitura",

@@ -3497,6 +3497,22 @@
       "nativeOnly": "{{currency}} 기록이 없습니다. 이 스냅샷은 {{currencies}} 기준이며 환율을 포함하지 않습니다.",
       "mixed": "환율 없이 여러 통화가 섞인 스냅샷은 단일 합계가 없어 빈 구간으로 표시됩니다."
     },
+    "sourceHistory": {
+      "title": "{{source}}가 기록한 일별 종가",
+      "hint": "소스가 기록한 일말 평가액입니다. 입출금이 포함되므로 수익률이나 TWR이 아닙니다. Vibe는 이를 저장하거나 다시 계산하지 않으며, 아래 Vibe 자체 스냅샷과 분리해 표시합니다.",
+      "converted": "{{currency}} ({{method}})",
+      "gap": "이 거래일에는 기록된 값이 없습니다",
+      "basis": {
+        "observed": "관측된 종가",
+        "reconciled": "대사 완료",
+        "estimated": "추정"
+      },
+      "error": "소스 이력을 사용할 수 없습니다: {{error}}",
+      "empty": "소스에 아직 기록된 종가가 없습니다",
+      "currency": "통화",
+      "coverage": "{{from}}부터 {{to}}까지 종가 {{count}}개, 값이 없는 거래일 {{gaps}}일",
+      "partial": "종가 {{count}}개에 {{currency}} 값이 없습니다"
+    },
     "credentials": {
       "title": "연결과 자격 증명",
       "readOnlyProfile": "읽기 전용 프로필",
